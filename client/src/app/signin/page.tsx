@@ -5,7 +5,6 @@ import Link from "next/link";
 export default function SignInPage() {
   return (
     <div className="min-h-screen flex flex-col justify-between bg-background text-foreground font-mono">
-      {/* Top Navigation */}
       <header className="px-6 py-6 md:px-12 flex items-center justify-between border-b border-border">
         <Link href="/" className="flex items-center gap-3 hover:opacity-80 transition-opacity">
           <Image 
@@ -25,10 +24,8 @@ export default function SignInPage() {
         </Link>
       </header>
 
-      {/* Main Content */}
       <main className="flex-1 flex flex-col items-center justify-center px-4 py-12">
         <div className="w-full max-w-md flex flex-col items-center">
-          {/* Header Info */}
           <div className="text-center mb-8">
             <span className="text-[11px] font-bold text-secondary uppercase tracking-widest bg-sidebar px-3 py-1 rounded-sm border border-border inline-block mb-3">
               Authentication
@@ -41,7 +38,6 @@ export default function SignInPage() {
             </p>
           </div>
 
-          {/* Styled Clerk SignIn Card */}
           <div className="w-full">
             <SignIn 
               routing="hash" 
@@ -78,7 +74,6 @@ export default function SignInPage() {
         </div>
       </main>
 
-      {/* Footer */}
       <footer className="px-6 py-6 text-center border-t border-border text-xs text-secondary uppercase tracking-widest">
         InkType &copy; {new Date().getFullYear()} &bull; Minimal Handwritten Notes
       </footer>

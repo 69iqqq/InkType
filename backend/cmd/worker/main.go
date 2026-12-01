@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
+	"time"
 
 	"inktype-backend/internal/ai"
 	"inktype-backend/internal/config"
@@ -31,53 +32,58 @@ func main() {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	srv, err := server.New(cfg, &log, loggerService)
+	// Worker uses PostgreSQL job queue directly; no need to run the HTTP/Asynq email server here.
+	srv, err := server.NewWithOptions(cfg, &log, loggerService, server.Options{
+		EnableJobServer: false,
+		EnableRedis:     false,
+	})
 	if err != nil {
-		log.Fatal().Err(err).Msg("failed to initialize server")
+		log.Fatal().Err(err).Msg("failed to initialize server resources")
 	}
 
 	repo := repository.New(srv.DB.Pool)
 
-	store, err := storage.NewClient(
-		ctx,
-		cfg.Storage.R2AccountID,
-		cfg.Storage.R2AccessKeyID,
-		cfg.Storage.R2SecretAccessKey,
-		cfg.Storage.R2BucketName,
-	)
+	store, err := storage.NewClientWithOptions(ctx, storage.Options{
+		AccountID:       cfg.Storage.R2AccountID,
+		AccessKeyID:     cfg.Storage.R2AccessKeyID,
+		SecretAccessKey: cfg.Storage.R2SecretAccessKey,
+		BucketName:      cfg.Storage.R2BucketName,
+		LocalBaseDir:    cfg.Storage.LocalBaseDir,
+		PublicBaseURL:   cfg.Server.PublicBaseURL,
+		SigningSecret:   cfg.Auth.SecretKey,
+	})
 	if err != nil {
-		log.Fatal().Err(err).Msg("Failed to initialize storage client")
+		log.Fatal().Err(err).Msg("failed to initialize storage client")
 	}
 
 	pdfRender := pdf.NewSystemRenderer(store)
-	visionProvider, err := ai.NewGenAIVisionProvider(ctx)
+	visionProvider, err := ai.NewGenAIVisionProviderWithConfig(ctx, ai.GenAIConfig{
+		APIKey:  cfg.AI.APIKey,
+		Models:  cfg.AI.Models,
+		Timeout: time.Duration(cfg.AI.TimeoutSeconds) * time.Second,
+	})
 	if err != nil {
-		log.Fatal().Err(err).Msg("Failed to initialize GenAI Vision Provider")
+		log.Fatal().Err(err).Msg("failed to initialize GenAI Vision Provider")
 	}
-	ocrProvider := ocr.NewStubOCRProvider()
+	ocrProvider := ocr.NewTesseractOCRProvider()
 
 	w := worker.NewWorker(cfg, srv.DB.Pool, repo, store, pdfRender, visionProvider, ocrProvider, log)
 
 	if err := w.Start(ctx); err != nil {
-		log.Fatal().Err(err).Msg("Failed to start worker")
+		log.Fatal().Err(err).Msg("failed to start worker")
 	}
 
-	// Wait for interrupt signal to gracefully shutdown the worker
 	quit := make(chan os.Signal, 1)
 	signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)
 	<-quit
 
-	log.Info().Msg("Shutting down worker...")
-	cancel() // Cancel the context to stop workers gracefully
+	log.Info().Msg("shutting down worker...")
+	cancel()
 	w.Stop()
 
-	// Shutdown resources
 	if srv.DB != nil {
-		srv.DB.Close()
-	}
-	if srv.Redis != nil {
-		srv.Redis.Close()
+		_ = srv.DB.Close()
 	}
 
-	log.Info().Msg("Worker stopped")
+	log.Info().Msg("worker stopped cleanly")
 }

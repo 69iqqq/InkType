@@ -32,7 +32,14 @@ func Migrate(ctx context.Context, logger *zerolog.Logger, cfg *config.Config) er
 		cfg.Database.SSLMode,
 	)
 
-	conn, err := pgx.Connect(ctx, dsn)
+	connConfig, err := pgx.ParseConfig(dsn)
+	if err != nil {
+		return fmt.Errorf("parsing database migration config: %w", err)
+	}
+	// Disable prepared statements for Neon PgBouncer pooled connections
+	connConfig.DefaultQueryExecMode = pgx.QueryExecModeExec
+
+	conn, err := pgx.ConnectConfig(ctx, connConfig)
 	if err != nil {
 		return err
 	}

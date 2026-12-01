@@ -16,6 +16,8 @@ type Document struct {
 	OutputObjectKey  pgtype.Text        `json:"output_object_key"`
 	PageCount        pgtype.Int4        `json:"page_count"`
 	Status           string             `json:"status"`
+	Template         string             `json:"template"`
+	FileSize         pgtype.Int8        `json:"file_size"`
 	Error            pgtype.Text        `json:"error"`
 	CreatedAt        pgtype.Timestamptz `json:"created_at"`
 	UpdatedAt        pgtype.Timestamptz `json:"updated_at"`

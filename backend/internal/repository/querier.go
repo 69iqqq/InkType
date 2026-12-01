@@ -11,24 +11,32 @@ import (
 )
 
 type Querier interface {
-	ClaimJob(ctx context.Context, dollar_1 int32) (Job, error)
+	ClaimJob(ctx context.Context, leaseSeconds int32) (Job, error)
 	CompleteDocument(ctx context.Context, arg CompleteDocumentParams) error
 	CompleteJob(ctx context.Context, id pgtype.UUID) error
 	CountUnfinishedPages(ctx context.Context, documentID pgtype.UUID) (int32, error)
 	CreateDocument(ctx context.Context, arg CreateDocumentParams) (Document, error)
 	CreateDocumentPage(ctx context.Context, arg CreateDocumentPageParams) (DocumentPage, error)
 	DeleteDocument(ctx context.Context, arg DeleteDocumentParams) error
+	DeleteDocumentPages(ctx context.Context, documentID pgtype.UUID) error
 	EnqueueJob(ctx context.Context, arg EnqueueJobParams) (EnqueueJobRow, error)
+	EnqueueUniqueDocumentJob(ctx context.Context, arg EnqueueUniqueDocumentJobParams) error
+	ExtendJobLease(ctx context.Context, arg ExtendJobLeaseParams) error
 	FailDocument(ctx context.Context, arg FailDocumentParams) error
 	FailJob(ctx context.Context, arg FailJobParams) error
 	GetDocument(ctx context.Context, arg GetDocumentParams) (Document, error)
 	GetDocumentByID(ctx context.Context, id pgtype.UUID) (Document, error)
 	GetDocumentPage(ctx context.Context, id pgtype.UUID) (DocumentPage, error)
+	GetDocumentPageByNumber(ctx context.Context, arg GetDocumentPageByNumberParams) (DocumentPage, error)
 	GetDocumentPages(ctx context.Context, documentID pgtype.UUID) ([]DocumentPage, error)
 	GetPendingDocumentPages(ctx context.Context, documentID pgtype.UUID) ([]DocumentPage, error)
 	ListDocuments(ctx context.Context, arg ListDocumentsParams) ([]Document, error)
+	ResetDocumentForRetry(ctx context.Context, arg ResetDocumentForRetryParams) error
+	ResetJobForRetry(ctx context.Context, arg ResetJobForRetryParams) error
+	UpdateDocumentPageExtractedJSON(ctx context.Context, arg UpdateDocumentPageExtractedJSONParams) error
 	UpdateDocumentPageStatus(ctx context.Context, arg UpdateDocumentPageStatusParams) error
 	UpdateDocumentStatus(ctx context.Context, arg UpdateDocumentStatusParams) error
+	UpdateDocumentTemplate(ctx context.Context, arg UpdateDocumentTemplateParams) error
 }
 
 var _ Querier = (*Queries)(nil)

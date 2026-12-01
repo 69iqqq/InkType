@@ -6,6 +6,8 @@ CREATE TABLE documents (
     output_object_key TEXT,
     page_count INTEGER,
     status VARCHAR(50) NOT NULL DEFAULT 'uploaded',
+    template VARCHAR(50) NOT NULL DEFAULT 'minimal',
+    file_size BIGINT,
     error TEXT,
     created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
@@ -47,6 +49,10 @@ CREATE INDEX idx_document_pages_doc_id ON document_pages (document_id);
 CREATE INDEX idx_document_pages_pending ON document_pages (document_id, status) WHERE status = 'pending';
 CREATE INDEX idx_jobs_document_id ON jobs (document_id);
 CREATE INDEX idx_jobs_claimable ON jobs (status, available_at, created_at) WHERE status IN ('pending', 'processing');
+CREATE UNIQUE INDEX idx_jobs_unique_active_doc_job
+    ON jobs (document_id, type)
+    WHERE status IN ('pending', 'processing')
+      AND type IN ('DOCUMENT_PROCESS', 'DOCUMENT_RECONCILE');
 
 -- Auto-update updated_at timestamps
 CREATE OR REPLACE FUNCTION update_updated_at_column()

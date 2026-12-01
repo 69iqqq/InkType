@@ -86,23 +86,18 @@ func New(cfg *config.Config, logger *zerolog.Logger, loggerService *loggerConfig
 	}
 
 	if cfg.Primary.Env == "local" {
-		globalLevel := logger.GetLevel()
-		pgxLogger := loggerConfig.NewPgxLogger(globalLevel, false)
-		// Chain tracers - New Relic first, then local logging
+		// Log SQL warnings and errors without flooding stdout with every worker poll query
+		pgxLogger := loggerConfig.NewPgxLogger(zerolog.WarnLevel, false)
+		localTracer := &tracelog.TraceLog{
+			Logger:   pgxzero.NewLogger(pgxLogger),
+			LogLevel: tracelog.LogLevelWarn,
+		}
 		if pgxPoolConfig.ConnConfig.Tracer != nil {
-			// If New Relic tracer exists, create a multi-tracer
-			localTracer := &tracelog.TraceLog{
-				Logger:   pgxzero.NewLogger(pgxLogger),
-				LogLevel: tracelog.LogLevel(loggerConfig.GetPgxTraceLogLevel(globalLevel)),
-			}
 			pgxPoolConfig.ConnConfig.Tracer = &multiTracer{
 				tracers: []any{pgxPoolConfig.ConnConfig.Tracer, localTracer},
 			}
 		} else {
-			pgxPoolConfig.ConnConfig.Tracer = &tracelog.TraceLog{
-				Logger:   pgxzero.NewLogger(pgxLogger),
-				LogLevel: tracelog.LogLevel(loggerConfig.GetPgxTraceLogLevel(globalLevel)),
-			}
+			pgxPoolConfig.ConnConfig.Tracer = localTracer
 		}
 	}
 

@@ -37,9 +37,10 @@ func (h *HealthHandler) CheckHealth(c echo.Context) error {
 
 	checks := response["checks"].(map[string]interface{})
 	isHealthy := true
+	isDegraded := false
 
-	// Check database connectivity
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	// Check database connectivity (critical)
+	ctx, cancel := context.WithTimeout(c.Request().Context(), 5*time.Second)
 	defer cancel()
 
 	dbStart := time.Now()
@@ -74,78 +75,48 @@ func (h *HealthHandler) CheckHealth(c echo.Context) error {
 			"status":        "healthy",
 			"response_time": time.Since(dbStart).String(),
 		}
-		logger.Info().Dur("response_time", time.Since(dbStart)).Msg("database health check passed")
 	}
 
-	// Database connection metrics are automatically captured by New Relic nrpgx5 integration
-
-	// Check Redis connectivity
+	// Check Redis connectivity (optional dependency - marks degraded, not unavailable)
 	if h.server.Redis != nil {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
+		rCtx, rCancel := context.WithTimeout(c.Request().Context(), 3*time.Second)
+		defer rCancel()
 
 		redisStart := time.Now()
-		if err := h.server.Redis.Ping(ctx).Err(); err != nil {
+		if err := h.server.Redis.Ping(rCtx).Err(); err != nil {
 			checks["redis"] = map[string]interface{}{
-				"status":        "unhealthy",
+				"status":        "degraded",
 				"response_time": time.Since(redisStart).String(),
 				"error":         "connection failed",
 			}
-			isHealthy = false
-			logger.Error().Err(err).Dur("response_time", time.Since(redisStart)).Msg("redis health check failed")
-			if h.server.LoggerService != nil && h.server.LoggerService.GetApplication() != nil {
-				h.server.LoggerService.GetApplication().RecordCustomEvent(
-					"HealthCheckError", map[string]interface{}{
-						"check_type":       "redis",
-						"operation":        "health_check",
-						"error_type":       "redis_unhealthy",
-						"response_time_ms": time.Since(redisStart).Milliseconds(),
-						"error_message":    err.Error(),
-					})
-			}
+			isDegraded = true
+			logger.Warn().Err(err).Dur("response_time", time.Since(redisStart)).Msg("optional redis health check degraded")
 		} else {
 			checks["redis"] = map[string]interface{}{
 				"status":        "healthy",
 				"response_time": time.Since(redisStart).String(),
 			}
-			logger.Info().Dur("response_time", time.Since(redisStart)).Msg("redis health check passed")
+		}
+	} else {
+		checks["redis"] = map[string]interface{}{
+			"status": "disabled",
 		}
 	}
 
-	// Set overall status
 	if !isHealthy {
 		response["status"] = "unhealthy"
 		logger.Warn().
 			Dur("total_duration", time.Since(start)).
 			Msg("health check failed")
-		if h.server.LoggerService != nil && h.server.LoggerService.GetApplication() != nil {
-			h.server.LoggerService.GetApplication().RecordCustomEvent(
-				"HealthCheckError", map[string]interface{}{
-					"check_type":        "overall",
-					"operation":         "health_check",
-					"error_type":        "overall_unhealthy",
-					"total_duration_ms": time.Since(start).Milliseconds(),
-				})
-		}
 		return c.JSON(http.StatusServiceUnavailable, response)
 	}
 
-	logger.Info().
-		Dur("total_duration", time.Since(start)).
-		Msg("health check passed")
+	if isDegraded {
+		response["status"] = "degraded"
+	}
 
-	err := c.JSON(http.StatusOK, response)
-	if err != nil {
+	if err := c.JSON(http.StatusOK, response); err != nil {
 		logger.Error().Err(err).Msg("failed to write JSON response")
-		if h.server.LoggerService != nil && h.server.LoggerService.GetApplication() != nil {
-			h.server.LoggerService.GetApplication().RecordCustomEvent(
-				"HealthCheckError", map[string]interface{}{
-					"check_type":    "response",
-					"operation":     "health_check",
-					"error_type":    "json_response_error",
-					"error_message": err.Error(),
-				})
-		}
 		return fmt.Errorf("failed to write JSON response: %w", err)
 	}
 

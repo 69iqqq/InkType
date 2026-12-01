@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"fmt"
 	"time"
 
 	"inktype-backend/internal/lib/job"
@@ -20,26 +21,22 @@ type Services struct {
 func NewServices(s *server.Server) (*Services, error) {
 	authService := NewAuthService(s)
 
-	// Initialize repository
 	repo := repository.New(s.DB.Pool)
 
-	// Initialize storage
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
-	var store *storage.Client
-	var err error
-	if s.Config.Storage.R2AccountID != "" {
-		store, err = storage.NewClient(
-			ctx,
-			s.Config.Storage.R2AccountID,
-			s.Config.Storage.R2AccessKeyID,
-			s.Config.Storage.R2SecretAccessKey,
-			s.Config.Storage.R2BucketName,
-		)
-		if err != nil {
-			return nil, err
-		}
+	store, err := storage.NewClientWithOptions(ctx, storage.Options{
+		AccountID:       s.Config.Storage.R2AccountID,
+		AccessKeyID:     s.Config.Storage.R2AccessKeyID,
+		SecretAccessKey: s.Config.Storage.R2SecretAccessKey,
+		BucketName:      s.Config.Storage.R2BucketName,
+		LocalBaseDir:    s.Config.Storage.LocalBaseDir,
+		PublicBaseURL:   s.Config.Server.PublicBaseURL,
+		SigningSecret:   s.Config.Auth.SecretKey,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("failed to initialize storage client: %w", err)
 	}
 
 	return &Services{

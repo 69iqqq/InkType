@@ -7,14 +7,20 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/newrelic/go-agent/v3/integrations/nrredis-v9"
-	"github.com/redis/go-redis/v9"
-	"github.com/rs/zerolog"
 	"inktype-backend/internal/config"
 	"inktype-backend/internal/database"
 	"inktype-backend/internal/lib/job"
 	loggerPkg "inktype-backend/internal/logger"
+
+	"github.com/newrelic/go-agent/v3/integrations/nrredis-v9"
+	"github.com/redis/go-redis/v9"
+	"github.com/rs/zerolog"
 )
+
+type Options struct {
+	EnableJobServer bool
+	EnableRedis     bool
+}
 
 type Server struct {
 	Config        *config.Config
@@ -27,52 +33,60 @@ type Server struct {
 }
 
 func New(cfg *config.Config, logger *zerolog.Logger, loggerService *loggerPkg.LoggerService) (*Server, error) {
+	return NewWithOptions(cfg, logger, loggerService, Options{
+		EnableJobServer: true,
+		EnableRedis:     cfg.Redis.Address != "",
+	})
+}
+
+func NewWithOptions(cfg *config.Config, logger *zerolog.Logger, loggerService *loggerPkg.LoggerService, opts Options) (*Server, error) {
 	db, err := database.New(cfg, logger, loggerService)
 	if err != nil {
 		return nil, fmt.Errorf("failed to initialize database: %w", err)
 	}
 
-	// Redis client with New Relic integration
-	redisClient := redis.NewClient(&redis.Options{
-		Addr: cfg.Redis.Address,
-	})
+	var redisClient *redis.Client
+	redisReady := false
+	if opts.EnableRedis && cfg.Redis.Address != "" {
+		redisClient = redis.NewClient(&redis.Options{
+			Addr: cfg.Redis.Address,
+		})
 
-	// Add New Relic Redis hooks if available
-	if loggerService != nil && loggerService.GetApplication() != nil {
-		redisClient.AddHook(nrredis.NewHook(redisClient.Options()))
+		if loggerService != nil && loggerService.GetApplication() != nil {
+			redisClient.AddHook(nrredis.NewHook(redisClient.Options()))
+		}
+
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+
+		if err := redisClient.Ping(ctx).Err(); err != nil {
+			logger.Warn().Err(err).Msg("failed to connect to Redis, continuing without Redis/Asynq")
+			_ = redisClient.Close()
+			redisClient = nil
+		} else {
+			redisReady = true
+		}
 	}
 
-	// Test Redis connection
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
+	var jobService *job.JobService
+	if opts.EnableJobServer && redisReady {
+		jobService = job.NewJobService(logger, cfg)
+		jobService.InitHandlers(cfg, logger)
 
-	if err := redisClient.Ping(ctx).Err(); err != nil {
-		logger.Error().Err(err).Msg("Failed to connect to Redis, continuing without Redis")
-		// Don't fail startup if Redis is unavailable
+		if err := jobService.Start(); err != nil {
+			logger.Warn().Err(err).Msg("failed to start asynq job server, continuing without email job server")
+			jobService = nil
+		}
 	}
 
-	// job service
-	jobService := job.NewJobService(logger, cfg)
-	jobService.InitHandlers(cfg, logger)
-
-	// Start job server
-	if err := jobService.Start(); err != nil {
-		return nil, err
-	}
-
-	server := &Server{
+	return &Server{
 		Config:        cfg,
 		Logger:        logger,
 		LoggerService: loggerService,
 		DB:            db,
 		Redis:         redisClient,
 		Job:           jobService,
-	}
-
-	// Start metrics collection
-	// Runtime metrics are automatically collected by New Relic Go agent
-
-	return server, nil
+	}, nil
 }
 
 func (s *Server) SetupHTTPServer(handler http.Handler) {
@@ -106,10 +120,8 @@ func (s *Server) Shutdown(ctx context.Context) error {
 		}
 	}
 
-	if s.DB != nil {
-		if err := s.DB.Close(); err != nil {
-			return fmt.Errorf("failed to close database connection: %w", err)
-		}
+	if s.Job != nil {
+		s.Job.Stop()
 	}
 
 	if s.Redis != nil {
@@ -118,8 +130,10 @@ func (s *Server) Shutdown(ctx context.Context) error {
 		}
 	}
 
-	if s.Job != nil {
-		s.Job.Stop()
+	if s.DB != nil {
+		if err := s.DB.Close(); err != nil {
+			return fmt.Errorf("failed to close database connection: %w", err)
+		}
 	}
 
 	return nil

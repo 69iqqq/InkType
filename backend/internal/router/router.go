@@ -25,7 +25,6 @@ func NewRouter(s *server.Server, h *handler.Handlers, services *service.Services
 		echoMiddleware.RateLimiterWithConfig(echoMiddleware.RateLimiterConfig{
 			Store: echoMiddleware.NewRateLimiterMemoryStore(rate.Limit(20)),
 			DenyHandler: func(c echo.Context, identifier string, err error) error {
-				// Record rate limit hit metrics
 				if rateLimitMiddleware := middlewares.RateLimit; rateLimitMiddleware != nil {
 					rateLimitMiddleware.RecordRateLimitHit(c.Path())
 				}
@@ -54,34 +53,38 @@ func NewRouter(s *server.Server, h *handler.Handlers, services *service.Services
 	// register system routes
 	registerSystemRoutes(router, h)
 
-	// register versioned routes
+	// register versioned API routes
 	v1 := router.Group("/api/v1")
 
-	// public routes
+	// HMAC-signed local upload route (only active in local storage mode; rejects in R2 mode)
 	v1.PUT("/local-upload", h.Document.LocalUpload)
 
-	// auth required routes
-	v1.Use(func(next echo.HandlerFunc) echo.HandlerFunc {
+	// authenticated routes
+	authed := v1.Group("")
+	authed.Use(func(next echo.HandlerFunc) echo.HandlerFunc {
 		return func(c echo.Context) error {
-			if c.Request().Header.Get("Authorization") == "" {
-				token := c.QueryParam("token")
-				if token != "" {
+			// Allow token query param specifically for WebSocket upgrade handshakes
+			if c.Request().Header.Get("Authorization") == "" && c.Request().Header.Get("Upgrade") != "" {
+				if token := c.QueryParam("token"); token != "" {
 					c.Request().Header.Set("Authorization", "Bearer "+token)
 				}
 			}
 			return next(c)
 		}
 	})
-	v1.Use(middlewares.Auth.RequireAuth)
+	authed.Use(middlewares.Auth.RequireAuth)
 	{
-		v1.GET("/me", h.Document.Me)
-		v1.POST("/documents", h.Document.Create)
-		v1.GET("/documents", h.Document.List)
-		v1.GET("/documents/:id", h.Document.Get)
-		v1.GET("/documents/:id/download", h.Document.Download)
-		v1.GET("/documents/:id/ws", h.Document.WS)
-		v1.DELETE("/documents/:id", h.Document.Delete)
-		v1.POST("/documents/:id/convert", h.Document.Convert)
+		authed.GET("/me", h.Document.Me)
+		authed.POST("/documents", h.Document.Create)
+		authed.GET("/documents", h.Document.List)
+		authed.GET("/documents/:id", h.Document.Get)
+		authed.GET("/documents/:id/download", h.Document.Download)
+		authed.GET("/documents/:id/pages/:page/image", h.Document.PageImage)
+		authed.PATCH("/documents/:id/pages/:page", h.Document.UpdatePageBlocks)
+		authed.POST("/documents/:id/recompile", h.Document.Recompile)
+		authed.GET("/documents/:id/ws", h.Document.WS)
+		authed.DELETE("/documents/:id", h.Document.Delete)
+		authed.POST("/documents/:id/convert", h.Document.Convert)
 	}
 
 	return router

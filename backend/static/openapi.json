@@ -1,100 +1,9 @@
 {
   "openapi": "3.0.2",
-  "paths": {
-    "/status": {
-      "get": {
-        "description": "Get health status",
-        "summary": "Get health",
-        "tags": [
-          "Health"
-        ],
-        "parameters": [],
-        "operationId": "getHealth",
-        "responses": {
-          "200": {
-            "description": "200",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "status": {
-                      "type": "string",
-                      "enum": [
-                        "healthy",
-                        "unhealthy"
-                      ]
-                    },
-                    "timestamp": {
-                      "type": "string",
-                      "format": "date-time"
-                    },
-                    "environment": {
-                      "type": "string"
-                    },
-                    "checks": {
-                      "type": "object",
-                      "properties": {
-                        "database": {
-                          "type": "object",
-                          "properties": {
-                            "status": {
-                              "type": "string"
-                            },
-                            "response_time": {
-                              "type": "string"
-                            },
-                            "error": {
-                              "type": "string"
-                            }
-                          },
-                          "required": [
-                            "status",
-                            "response_time"
-                          ]
-                        },
-                        "redis": {
-                          "type": "object",
-                          "properties": {
-                            "status": {
-                              "type": "string"
-                            },
-                            "response_time": {
-                              "type": "string"
-                            },
-                            "error": {
-                              "type": "string"
-                            }
-                          },
-                          "required": [
-                            "status",
-                            "response_time"
-                          ]
-                        }
-                      },
-                      "required": [
-                        "database"
-                      ]
-                    }
-                  },
-                  "required": [
-                    "status",
-                    "timestamp",
-                    "environment",
-                    "checks"
-                  ]
-                }
-              }
-            }
-          }
-        }
-      }
-    }
-  },
   "info": {
     "version": "1.0.0",
-    "title": "Boilerplate REST API - Documentation",
-    "description": "Boilerplate REST API - Documentation"
+    "title": "InkType REST API",
+    "description": "AI-powered handwritten PDF transcription and Typst typesetting API."
   },
   "servers": [
     {
@@ -108,11 +17,137 @@
         "type": "http",
         "scheme": "bearer",
         "bearerFormat": "JWT"
+      }
+    }
+  },
+  "paths": {
+    "/status": {
+      "get": {
+        "summary": "Health check",
+        "tags": ["System"],
+        "responses": {
+          "200": { "description": "Service is healthy or degraded" },
+          "503": { "description": "Database is unhealthy" }
+        }
+      }
+    },
+    "/api/v1/me": {
+      "get": {
+        "summary": "Get authenticated user info",
+        "tags": ["Auth"],
+        "security": [{ "bearerAuth": [] }],
+        "responses": {
+          "200": { "description": "Authenticated user ID" },
+          "401": { "description": "Unauthorized" }
+        }
+      }
+    },
+    "/api/v1/documents": {
+      "get": {
+        "summary": "List user documents",
+        "tags": ["Documents"],
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          { "name": "q", "in": "query", "schema": { "type": "string" } },
+          { "name": "limit", "in": "query", "schema": { "type": "integer", "default": 50 } },
+          { "name": "offset", "in": "query", "schema": { "type": "integer", "default": 0 } }
+        ],
+        "responses": { "200": { "description": "Array of documents" } }
       },
-      "x-service-token": {
-        "type": "apiKey",
-        "name": "x-service-token",
-        "in": "header"
+      "post": {
+        "summary": "Create document record and presigned upload URL",
+        "tags": ["Documents"],
+        "security": [{ "bearerAuth": [] }],
+        "responses": {
+          "201": { "description": "Created document and presigned upload URL" },
+          "400": { "description": "Invalid filename, size, or template" }
+        }
+      }
+    },
+    "/api/v1/documents/{id}": {
+      "get": {
+        "summary": "Get document details and extracted page IR",
+        "tags": ["Documents"],
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }],
+        "responses": { "200": { "description": "Document with pages and download URLs" }, "404": { "description": "Not found" } }
+      },
+      "delete": {
+        "summary": "Delete document and clean up storage objects",
+        "tags": ["Documents"],
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }],
+        "responses": { "204": { "description": "Deleted" }, "404": { "description": "Not found" } }
+      }
+    },
+    "/api/v1/documents/{id}/convert": {
+      "post": {
+        "summary": "Trigger or retry PDF conversion pipeline",
+        "tags": ["Documents"],
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } },
+          { "name": "force", "in": "query", "schema": { "type": "boolean" } }
+        ],
+        "responses": { "202": { "description": "Conversion queued" }, "409": { "description": "Already processing" } }
+      }
+    },
+    "/api/v1/documents/{id}/recompile": {
+      "post": {
+        "summary": "Change template and recompile PDF and Markdown",
+        "tags": ["Documents"],
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }],
+        "responses": { "202": { "description": "Recompilation queued" } }
+      }
+    },
+    "/api/v1/documents/{id}/download": {
+      "get": {
+        "summary": "Download typeset PDF, Markdown, or original PDF",
+        "tags": ["Documents"],
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } },
+          { "name": "format", "in": "query", "schema": { "type": "string", "enum": ["pdf", "md", "original"] } },
+          { "name": "inline", "in": "query", "schema": { "type": "boolean" } }
+        ],
+        "responses": { "200": { "description": "File stream" } }
+      }
+    },
+    "/api/v1/documents/{id}/pages/{page}/image": {
+      "get": {
+        "summary": "Stream rendered PNG image of a specific page",
+        "tags": ["Documents"],
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } },
+          { "name": "page", "in": "path", "required": true, "schema": { "type": "integer" } }
+        ],
+        "responses": { "200": { "description": "PNG image" } }
+      }
+    },
+    "/api/v1/documents/{id}/pages/{page}": {
+      "patch": {
+        "summary": "Update extracted DocumentIR blocks for a page and optionally recompile",
+        "tags": ["Documents"],
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } },
+          { "name": "page", "in": "path", "required": true, "schema": { "type": "integer" } }
+        ],
+        "responses": { "200": { "description": "Updated blocks" } }
+      }
+    },
+    "/api/v1/documents/{id}/ws": {
+      "get": {
+        "summary": "WebSocket stream for real-time document conversion progress",
+        "tags": ["Documents"],
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } },
+          { "name": "token", "in": "query", "schema": { "type": "string" } }
+        ],
+        "responses": { "101": { "description": "Switching Protocols" } }
       }
     }
   }

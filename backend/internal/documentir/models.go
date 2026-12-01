@@ -13,6 +13,7 @@ const (
 	TypeGraph     BlockType = "graph"
 	TypeCode      BlockType = "code"
 	TypeQuote     BlockType = "quote"
+	TypeCallout   BlockType = "callout"
 	TypePageBreak BlockType = "page_break"
 )
 
@@ -29,5 +30,7 @@ type Page struct {
 }
 
 type Document struct {
-	Pages []Page `json:"pages"`
+	Title    string `json:"title,omitempty"`
+	Subtitle string `json:"subtitle,omitempty"`
+	Pages    []Page `json:"pages"`
 }

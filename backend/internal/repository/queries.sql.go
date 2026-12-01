@@ -20,7 +20,8 @@ SET status = 'processing',
 WHERE id = (
     SELECT id
     FROM jobs
-    WHERE status = 'pending' OR (status = 'processing' AND available_at < CURRENT_TIMESTAMP)
+    WHERE (status = 'pending' AND available_at <= CURRENT_TIMESTAMP)
+       OR (status = 'processing' AND available_at < CURRENT_TIMESTAMP)
     ORDER BY created_at ASC
     FOR UPDATE SKIP LOCKED
     LIMIT 1
@@ -28,8 +29,8 @@ WHERE id = (
 RETURNING id, document_id, document_page_id, type, status, attempts, available_at, started_at, completed_at, error, created_at, updated_at
 `
 
-func (q *Queries) ClaimJob(ctx context.Context, dollar_1 int32) (Job, error) {
-	row := q.db.QueryRow(ctx, claimJob, dollar_1)
+func (q *Queries) ClaimJob(ctx context.Context, leaseSeconds int32) (Job, error) {
+	row := q.db.QueryRow(ctx, claimJob, leaseSeconds)
 	var i Job
 	err := row.Scan(
 		&i.ID,
@@ -48,10 +49,48 @@ func (q *Queries) ClaimJob(ctx context.Context, dollar_1 int32) (Job, error) {
 	return i, err
 }
 
+const extendJobLease = `-- name: ExtendJobLease :exec
+UPDATE jobs
+SET available_at = CURRENT_TIMESTAMP + ($2::integer * interval '1 second'),
+    updated_at = CURRENT_TIMESTAMP
+WHERE id = $1 AND status = 'processing'
+`
+
+type ExtendJobLeaseParams struct {
+	ID           pgtype.UUID `json:"id"`
+	LeaseSeconds int32       `json:"lease_seconds"`
+}
+
+func (q *Queries) ExtendJobLease(ctx context.Context, arg ExtendJobLeaseParams) error {
+	_, err := q.db.Exec(ctx, extendJobLease, arg.ID, arg.LeaseSeconds)
+	return err
+}
+
+const resetJobForRetry = `-- name: ResetJobForRetry :exec
+UPDATE jobs
+SET status = 'pending',
+    available_at = CURRENT_TIMESTAMP + ($2::integer * interval '1 second'),
+    error = $3,
+    updated_at = CURRENT_TIMESTAMP
+WHERE id = $1
+`
+
+type ResetJobForRetryParams struct {
+	ID           pgtype.UUID `json:"id"`
+	DelaySeconds int32       `json:"delay_seconds"`
+	Error        pgtype.Text `json:"error"`
+}
+
+func (q *Queries) ResetJobForRetry(ctx context.Context, arg ResetJobForRetryParams) error {
+	_, err := q.db.Exec(ctx, resetJobForRetry, arg.ID, arg.DelaySeconds, arg.Error)
+	return err
+}
+
 const completeDocument = `-- name: CompleteDocument :exec
 UPDATE documents
 SET status = 'completed',
     output_object_key = $2,
+    error = NULL,
     updated_at = CURRENT_TIMESTAMP
 WHERE id = $1
 `
@@ -70,6 +109,7 @@ const completeJob = `-- name: CompleteJob :exec
 UPDATE jobs
 SET status = 'completed',
     completed_at = CURRENT_TIMESTAMP,
+    error = NULL,
     updated_at = CURRENT_TIMESTAMP
 WHERE id = $1
 `
@@ -94,21 +134,27 @@ func (q *Queries) CountUnfinishedPages(ctx context.Context, documentID pgtype.UU
 
 const createDocument = `-- name: CreateDocument :one
 INSERT INTO documents (
-    clerk_user_id, original_filename, input_object_key, status
+    clerk_user_id, original_filename, input_object_key, status, template, file_size
 ) VALUES (
-    $1, $2, $3, 'uploaded'
+    $1, $2, $3, 'uploaded', $4, $5
 )
-RETURNING id, clerk_user_id, original_filename, input_object_key, output_object_key, page_count, status, error, created_at, updated_at
+RETURNING id, clerk_user_id, original_filename, input_object_key, output_object_key, page_count, status, template, file_size, error, created_at, updated_at
 `
 
 type CreateDocumentParams struct {
-	ClerkUserID      string `json:"clerk_user_id"`
-	OriginalFilename string `json:"original_filename"`
-	InputObjectKey   string `json:"input_object_key"`
+	ClerkUserID      string      `json:"clerk_user_id"`
+	OriginalFilename string      `json:"original_filename"`
+	InputObjectKey   string      `json:"input_object_key"`
+	Template         string      `json:"template"`
+	FileSize         pgtype.Int8 `json:"file_size"`
 }
 
 func (q *Queries) CreateDocument(ctx context.Context, arg CreateDocumentParams) (Document, error) {
-	row := q.db.QueryRow(ctx, createDocument, arg.ClerkUserID, arg.OriginalFilename, arg.InputObjectKey)
+	template := arg.Template
+	if template == "" {
+		template = "minimal"
+	}
+	row := q.db.QueryRow(ctx, createDocument, arg.ClerkUserID, arg.OriginalFilename, arg.InputObjectKey, template, arg.FileSize)
 	var i Document
 	err := row.Scan(
 		&i.ID,
@@ -118,6 +164,8 @@ func (q *Queries) CreateDocument(ctx context.Context, arg CreateDocumentParams) 
 		&i.OutputObjectKey,
 		&i.PageCount,
 		&i.Status,
+		&i.Template,
+		&i.FileSize,
 		&i.Error,
 		&i.CreatedAt,
 		&i.UpdatedAt,
@@ -127,9 +175,9 @@ func (q *Queries) CreateDocument(ctx context.Context, arg CreateDocumentParams) 
 
 const createDocumentPage = `-- name: CreateDocumentPage :one
 INSERT INTO document_pages (
-    document_id, page_number, image_object_key, status
+    document_id, page_number, image_object_key, embedded_text, status
 ) VALUES (
-    $1, $2, $3, 'pending'
+    $1, $2, $3, $4, 'pending'
 ) RETURNING id, document_id, page_number, image_object_key, extracted_json, ocr_result, embedded_text, status, error, created_at, updated_at
 `
 
@@ -137,10 +185,11 @@ type CreateDocumentPageParams struct {
 	DocumentID     pgtype.UUID `json:"document_id"`
 	PageNumber     int32       `json:"page_number"`
 	ImageObjectKey string      `json:"image_object_key"`
+	EmbeddedText   pgtype.Text `json:"embedded_text"`
 }
 
 func (q *Queries) CreateDocumentPage(ctx context.Context, arg CreateDocumentPageParams) (DocumentPage, error) {
-	row := q.db.QueryRow(ctx, createDocumentPage, arg.DocumentID, arg.PageNumber, arg.ImageObjectKey)
+	row := q.db.QueryRow(ctx, createDocumentPage, arg.DocumentID, arg.PageNumber, arg.ImageObjectKey, arg.EmbeddedText)
 	var i DocumentPage
 	err := row.Scan(
 		&i.ID,
@@ -170,6 +219,16 @@ type DeleteDocumentParams struct {
 
 func (q *Queries) DeleteDocument(ctx context.Context, arg DeleteDocumentParams) error {
 	_, err := q.db.Exec(ctx, deleteDocument, arg.ID, arg.ClerkUserID)
+	return err
+}
+
+const deleteDocumentPages = `-- name: DeleteDocumentPages :exec
+DELETE FROM document_pages
+WHERE document_id = $1
+`
+
+func (q *Queries) DeleteDocumentPages(ctx context.Context, documentID pgtype.UUID) error {
+	_, err := q.db.Exec(ctx, deleteDocumentPages, documentID)
 	return err
 }
 
@@ -211,6 +270,25 @@ func (q *Queries) EnqueueJob(ctx context.Context, arg EnqueueJobParams) (Enqueue
 	return i, err
 }
 
+const enqueueUniqueDocumentJob = `-- name: EnqueueUniqueDocumentJob :exec
+INSERT INTO jobs (
+    document_id, document_page_id, type, status
+) VALUES (
+    $1, NULL, $2, 'pending'
+)
+ON CONFLICT DO NOTHING
+`
+
+type EnqueueUniqueDocumentJobParams struct {
+	DocumentID pgtype.UUID `json:"document_id"`
+	Type       string      `json:"type"`
+}
+
+func (q *Queries) EnqueueUniqueDocumentJob(ctx context.Context, arg EnqueueUniqueDocumentJobParams) error {
+	_, err := q.db.Exec(ctx, enqueueUniqueDocumentJob, arg.DocumentID, arg.Type)
+	return err
+}
+
 const failDocument = `-- name: FailDocument :exec
 UPDATE documents
 SET status = 'failed',
@@ -248,8 +326,8 @@ func (q *Queries) FailJob(ctx context.Context, arg FailJobParams) error {
 }
 
 const getDocument = `-- name: GetDocument :one
-SELECT id, clerk_user_id, original_filename, input_object_key, output_object_key, page_count, status, error, created_at, updated_at 
-FROM documents 
+SELECT id, clerk_user_id, original_filename, input_object_key, output_object_key, page_count, status, template, file_size, error, created_at, updated_at
+FROM documents
 WHERE id = $1 AND clerk_user_id = $2
 `
 
@@ -269,6 +347,8 @@ func (q *Queries) GetDocument(ctx context.Context, arg GetDocumentParams) (Docum
 		&i.OutputObjectKey,
 		&i.PageCount,
 		&i.Status,
+		&i.Template,
+		&i.FileSize,
 		&i.Error,
 		&i.CreatedAt,
 		&i.UpdatedAt,
@@ -277,8 +357,8 @@ func (q *Queries) GetDocument(ctx context.Context, arg GetDocumentParams) (Docum
 }
 
 const getDocumentByID = `-- name: GetDocumentByID :one
-SELECT id, clerk_user_id, original_filename, input_object_key, output_object_key, page_count, status, error, created_at, updated_at 
-FROM documents 
+SELECT id, clerk_user_id, original_filename, input_object_key, output_object_key, page_count, status, template, file_size, error, created_at, updated_at
+FROM documents
 WHERE id = $1
 `
 
@@ -293,6 +373,8 @@ func (q *Queries) GetDocumentByID(ctx context.Context, id pgtype.UUID) (Document
 		&i.OutputObjectKey,
 		&i.PageCount,
 		&i.Status,
+		&i.Template,
+		&i.FileSize,
 		&i.Error,
 		&i.CreatedAt,
 		&i.UpdatedAt,
@@ -325,6 +407,36 @@ func (q *Queries) GetDocumentPage(ctx context.Context, id pgtype.UUID) (Document
 	return i, err
 }
 
+const getDocumentPageByNumber = `-- name: GetDocumentPageByNumber :one
+SELECT id, document_id, page_number, image_object_key, extracted_json, ocr_result, embedded_text, status, error, created_at, updated_at
+FROM document_pages
+WHERE document_id = $1 AND page_number = $2
+`
+
+type GetDocumentPageByNumberParams struct {
+	DocumentID pgtype.UUID `json:"document_id"`
+	PageNumber int32       `json:"page_number"`
+}
+
+func (q *Queries) GetDocumentPageByNumber(ctx context.Context, arg GetDocumentPageByNumberParams) (DocumentPage, error) {
+	row := q.db.QueryRow(ctx, getDocumentPageByNumber, arg.DocumentID, arg.PageNumber)
+	var i DocumentPage
+	err := row.Scan(
+		&i.ID,
+		&i.DocumentID,
+		&i.PageNumber,
+		&i.ImageObjectKey,
+		&i.ExtractedJson,
+		&i.OcrResult,
+		&i.EmbeddedText,
+		&i.Status,
+		&i.Error,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
 const getDocumentPages = `-- name: GetDocumentPages :many
 SELECT id, document_id, page_number, image_object_key, extracted_json, ocr_result, embedded_text, status, error, created_at, updated_at
 FROM document_pages
@@ -338,7 +450,7 @@ func (q *Queries) GetDocumentPages(ctx context.Context, documentID pgtype.UUID) 
 		return nil, err
 	}
 	defer rows.Close()
-	var items []DocumentPage
+	items := make([]DocumentPage, 0)
 	for rows.Next() {
 		var i DocumentPage
 		if err := rows.Scan(
@@ -377,7 +489,7 @@ func (q *Queries) GetPendingDocumentPages(ctx context.Context, documentID pgtype
 		return nil, err
 	}
 	defer rows.Close()
-	var items []DocumentPage
+	items := make([]DocumentPage, 0)
 	for rows.Next() {
 		var i DocumentPage
 		if err := rows.Scan(
@@ -404,26 +516,28 @@ func (q *Queries) GetPendingDocumentPages(ctx context.Context, documentID pgtype
 }
 
 const listDocuments = `-- name: ListDocuments :many
-SELECT id, clerk_user_id, original_filename, input_object_key, output_object_key, page_count, status, error, created_at, updated_at 
-FROM documents 
+SELECT id, clerk_user_id, original_filename, input_object_key, output_object_key, page_count, status, template, file_size, error, created_at, updated_at
+FROM documents
 WHERE clerk_user_id = $1
+  AND ($2::text = '' OR original_filename ILIKE '%' || $2::text || '%')
 ORDER BY created_at DESC
-LIMIT $2 OFFSET $3
+LIMIT $3 OFFSET $4
 `
 
 type ListDocumentsParams struct {
 	ClerkUserID string `json:"clerk_user_id"`
+	Query       string `json:"query"`
 	Limit       int32  `json:"limit"`
 	Offset      int32  `json:"offset"`
 }
 
 func (q *Queries) ListDocuments(ctx context.Context, arg ListDocumentsParams) ([]Document, error) {
-	rows, err := q.db.Query(ctx, listDocuments, arg.ClerkUserID, arg.Limit, arg.Offset)
+	rows, err := q.db.Query(ctx, listDocuments, arg.ClerkUserID, arg.Query, arg.Limit, arg.Offset)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []Document
+	items := make([]Document, 0)
 	for rows.Next() {
 		var i Document
 		if err := rows.Scan(
@@ -434,6 +548,8 @@ func (q *Queries) ListDocuments(ctx context.Context, arg ListDocumentsParams) ([
 			&i.OutputObjectKey,
 			&i.PageCount,
 			&i.Status,
+			&i.Template,
+			&i.FileSize,
 			&i.Error,
 			&i.CreatedAt,
 			&i.UpdatedAt,
@@ -446,6 +562,24 @@ func (q *Queries) ListDocuments(ctx context.Context, arg ListDocumentsParams) ([
 		return nil, err
 	}
 	return items, nil
+}
+
+const resetDocumentForRetry = `-- name: ResetDocumentForRetry :exec
+UPDATE documents
+SET status = 'processing',
+    error = NULL,
+    updated_at = CURRENT_TIMESTAMP
+WHERE id = $1 AND clerk_user_id = $2
+`
+
+type ResetDocumentForRetryParams struct {
+	ID          pgtype.UUID `json:"id"`
+	ClerkUserID string      `json:"clerk_user_id"`
+}
+
+func (q *Queries) ResetDocumentForRetry(ctx context.Context, arg ResetDocumentForRetryParams) error {
+	_, err := q.db.Exec(ctx, resetDocumentForRetry, arg.ID, arg.ClerkUserID)
+	return err
 }
 
 const updateDocumentPageStatus = `-- name: UpdateDocumentPageStatus :exec
@@ -480,10 +614,29 @@ func (q *Queries) UpdateDocumentPageStatus(ctx context.Context, arg UpdateDocume
 	return err
 }
 
+const updateDocumentPageExtractedJSON = `-- name: UpdateDocumentPageExtractedJSON :exec
+UPDATE document_pages
+SET extracted_json = $2::jsonb,
+    updated_at = CURRENT_TIMESTAMP
+WHERE document_id = $1 AND page_number = $3
+`
+
+type UpdateDocumentPageExtractedJSONParams struct {
+	DocumentID    pgtype.UUID `json:"document_id"`
+	ExtractedJson string      `json:"extracted_json"`
+	PageNumber    int32       `json:"page_number"`
+}
+
+func (q *Queries) UpdateDocumentPageExtractedJSON(ctx context.Context, arg UpdateDocumentPageExtractedJSONParams) error {
+	_, err := q.db.Exec(ctx, updateDocumentPageExtractedJSON, arg.DocumentID, arg.ExtractedJson, arg.PageNumber)
+	return err
+}
+
 const updateDocumentStatus = `-- name: UpdateDocumentStatus :exec
 UPDATE documents
 SET status = $2,
     page_count = COALESCE(NULLIF($3::integer, 0), page_count),
+    error = NULL,
     updated_at = CURRENT_TIMESTAMP
 WHERE id = $1
 `
@@ -496,5 +649,23 @@ type UpdateDocumentStatusParams struct {
 
 func (q *Queries) UpdateDocumentStatus(ctx context.Context, arg UpdateDocumentStatusParams) error {
 	_, err := q.db.Exec(ctx, updateDocumentStatus, arg.ID, arg.Status, arg.Column3)
+	return err
+}
+
+const updateDocumentTemplate = `-- name: UpdateDocumentTemplate :exec
+UPDATE documents
+SET template = $2,
+    updated_at = CURRENT_TIMESTAMP
+WHERE id = $1 AND clerk_user_id = $3
+`
+
+type UpdateDocumentTemplateParams struct {
+	ID          pgtype.UUID `json:"id"`
+	Template    string      `json:"template"`
+	ClerkUserID string      `json:"clerk_user_id"`
+}
+
+func (q *Queries) UpdateDocumentTemplate(ctx context.Context, arg UpdateDocumentTemplateParams) error {
+	_, err := q.db.Exec(ctx, updateDocumentTemplate, arg.ID, arg.Template, arg.ClerkUserID)
 	return err
 }

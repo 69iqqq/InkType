@@ -81,3 +81,14 @@ func NewInternalServerError() *HTTPError {
 func ValidationError(err error) *HTTPError {
 	return NewBadRequestError("Validation failed: "+err.Error(), false, nil, nil, nil)
 }
+
+func NewHTTPError(status int, code string, message string) *HTTPError {
+	if code == "" {
+		code = MakeUpperCaseWithUnderscores(http.StatusText(status))
+	}
+	return &HTTPError{
+		Code:    code,
+		Message: message,
+		Status:  status,
+	}
+}
