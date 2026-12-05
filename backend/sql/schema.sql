@@ -43,10 +43,20 @@ CREATE TABLE jobs (
     updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
 );
 
+CREATE TABLE document_logs (
+    id BIGSERIAL PRIMARY KEY,
+    document_id UUID NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+    level VARCHAR(16) NOT NULL DEFAULT 'info',
+    stage VARCHAR(32) NOT NULL DEFAULT 'pipeline',
+    message TEXT NOT NULL,
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+);
+
 -- Indexes for performance
 CREATE INDEX idx_documents_user_created ON documents (clerk_user_id, created_at DESC);
 CREATE INDEX idx_document_pages_doc_id ON document_pages (document_id);
 CREATE INDEX idx_document_pages_pending ON document_pages (document_id, status) WHERE status = 'pending';
+CREATE INDEX idx_document_logs_doc_id ON document_logs (document_id, id ASC);
 CREATE INDEX idx_jobs_document_id ON jobs (document_id);
 CREATE INDEX idx_jobs_claimable ON jobs (status, available_at, created_at) WHERE status IN ('pending', 'processing');
 CREATE UNIQUE INDEX idx_jobs_unique_active_doc_job

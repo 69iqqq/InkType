@@ -177,5 +177,18 @@ WHERE id = $1;
 -- name: UpdateDocumentPageExtractedJSON :exec
 UPDATE document_pages
 SET extracted_json = $2::jsonb,
+    status = 'completed',
+    error = NULL,
     updated_at = CURRENT_TIMESTAMP
 WHERE document_id = $1 AND page_number = $3;
+
+-- name: AppendDocumentLog :exec
+INSERT INTO document_logs (document_id, level, stage, message)
+VALUES ($1, $2, $3, $4);
+
+-- name: GetDocumentLogs :many
+SELECT id, document_id, level, stage, message, created_at
+FROM document_logs
+WHERE document_id = $1 AND id > $2
+ORDER BY id ASC
+LIMIT 200;

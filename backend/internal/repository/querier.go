@@ -11,6 +11,7 @@ import (
 )
 
 type Querier interface {
+	AppendDocumentLog(ctx context.Context, arg AppendDocumentLogParams) error
 	ClaimJob(ctx context.Context, leaseSeconds int32) (Job, error)
 	CompleteDocument(ctx context.Context, arg CompleteDocumentParams) error
 	CompleteJob(ctx context.Context, id pgtype.UUID) error
@@ -26,6 +27,7 @@ type Querier interface {
 	FailJob(ctx context.Context, arg FailJobParams) error
 	GetDocument(ctx context.Context, arg GetDocumentParams) (Document, error)
 	GetDocumentByID(ctx context.Context, id pgtype.UUID) (Document, error)
+	GetDocumentLogs(ctx context.Context, arg GetDocumentLogsParams) ([]DocumentLog, error)
 	GetDocumentPage(ctx context.Context, id pgtype.UUID) (DocumentPage, error)
 	GetDocumentPageByNumber(ctx context.Context, arg GetDocumentPageByNumberParams) (DocumentPage, error)
 	GetDocumentPages(ctx context.Context, documentID pgtype.UUID) ([]DocumentPage, error)

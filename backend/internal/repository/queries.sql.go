@@ -617,6 +617,8 @@ func (q *Queries) UpdateDocumentPageStatus(ctx context.Context, arg UpdateDocume
 const updateDocumentPageExtractedJSON = `-- name: UpdateDocumentPageExtractedJSON :exec
 UPDATE document_pages
 SET extracted_json = $2::jsonb,
+    status = 'completed',
+    error = NULL,
     updated_at = CURRENT_TIMESTAMP
 WHERE document_id = $1 AND page_number = $3
 `
@@ -668,4 +670,61 @@ type UpdateDocumentTemplateParams struct {
 func (q *Queries) UpdateDocumentTemplate(ctx context.Context, arg UpdateDocumentTemplateParams) error {
 	_, err := q.db.Exec(ctx, updateDocumentTemplate, arg.ID, arg.Template, arg.ClerkUserID)
 	return err
+}
+
+const appendDocumentLog = `-- name: AppendDocumentLog :exec
+INSERT INTO document_logs (document_id, level, stage, message)
+VALUES ($1, $2, $3, $4)
+`
+
+type AppendDocumentLogParams struct {
+	DocumentID pgtype.UUID `json:"document_id"`
+	Level      string      `json:"level"`
+	Stage      string      `json:"stage"`
+	Message    string      `json:"message"`
+}
+
+func (q *Queries) AppendDocumentLog(ctx context.Context, arg AppendDocumentLogParams) error {
+	_, err := q.db.Exec(ctx, appendDocumentLog, arg.DocumentID, arg.Level, arg.Stage, arg.Message)
+	return err
+}
+
+const getDocumentLogs = `-- name: GetDocumentLogs :many
+SELECT id, document_id, level, stage, message, created_at
+FROM document_logs
+WHERE document_id = $1 AND id > $2
+ORDER BY id ASC
+LIMIT 200
+`
+
+type GetDocumentLogsParams struct {
+	DocumentID pgtype.UUID `json:"document_id"`
+	AfterID    int64       `json:"after_id"`
+}
+
+func (q *Queries) GetDocumentLogs(ctx context.Context, arg GetDocumentLogsParams) ([]DocumentLog, error) {
+	rows, err := q.db.Query(ctx, getDocumentLogs, arg.DocumentID, arg.AfterID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := make([]DocumentLog, 0)
+	for rows.Next() {
+		var i DocumentLog
+		if err := rows.Scan(
+			&i.ID,
+			&i.DocumentID,
+			&i.Level,
+			&i.Stage,
+			&i.Message,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }

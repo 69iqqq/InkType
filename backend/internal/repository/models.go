@@ -51,3 +51,12 @@ type Job struct {
 	CreatedAt      pgtype.Timestamptz `json:"created_at"`
 	UpdatedAt      pgtype.Timestamptz `json:"updated_at"`
 }
+
+type DocumentLog struct {
+	ID         int64              `json:"id"`
+	DocumentID pgtype.UUID        `json:"document_id"`
+	Level      string             `json:"level"`
+	Stage      string             `json:"stage"`
+	Message    string             `json:"message"`
+	CreatedAt  pgtype.Timestamptz `json:"created_at"`
+}

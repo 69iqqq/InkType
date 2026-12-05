@@ -38,6 +38,12 @@ func newMockQuerier() *mockQuerier {
 	}
 }
 
+func (m *mockQuerier) AppendDocumentLog(ctx context.Context, arg repository.AppendDocumentLogParams) error {
+	return nil
+}
+func (m *mockQuerier) GetDocumentLogs(ctx context.Context, arg repository.GetDocumentLogsParams) ([]repository.DocumentLog, error) {
+	return []repository.DocumentLog{}, nil
+}
 func (m *mockQuerier) ClaimJob(ctx context.Context, leaseSeconds int32) (repository.Job, error) {
 	return repository.Job{}, pgx.ErrNoRows
 }
