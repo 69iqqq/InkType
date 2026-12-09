@@ -2,6 +2,9 @@ package render
 
 import (
 	"context"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -31,7 +34,7 @@ func TestConvertLatexToTypstMath(t *testing.T) {
 		{
 			name:     "fraction and sqrt",
 			input:    `$$\frac{-b \pm \sqrt{b^2 - 4ac}}{2a}$$`,
-			contains: []string{"(-b plus.minus sqrt(b^2 - 4ac))/(2a)"},
+			contains: []string{"(-b plus.minus sqrt(b^2 - 4a c))/(2a)"},
 		},
 		{
 			name:     "summation with subscripts",
@@ -212,15 +215,16 @@ func TestBookTemplateAndInlineMath(t *testing.T) {
 		"#outline(",
 		"Libertinus Serif",
 		"Definition — Enthalpy",
-		"$H = U + PV$",
+		"$H = U + P V$",
 		"CHAPTER #counter(heading).display()",
 	} {
 		if !strings.Contains(src, want) {
 			t.Errorf("book Typst source missing %q", want)
 		}
 	}
-	if strings.Contains(src, "#pagebreak()") {
-		t.Errorf("book mode should flow continuously without forced #pagebreak() between raw scan pages")
+	// Exactly 1 pagebreak after the Contents page (none between raw scan pages)
+	if count := strings.Count(src, "#pagebreak()"); count != 1 {
+		t.Errorf("expected 1 pagebreak after Contents page only, got %d", count)
 	}
 
 	mdBytes, err := NewMarkdownRenderer().CompileDocument(context.Background(), doc)
@@ -280,14 +284,167 @@ func TestRichInlineNestedListsBoxedAndDiagram(t *testing.T) {
 
 	src := NewTypstRenderer().GenerateSource(doc, TemplateMinimal)
 	for _, want := range []string{
-		`#box(fill: rgb("#fafaf8")`,
+		`#box(stroke: 0.6pt + rgb("#111111")`,
 		`x &= 2 + 3 \ &= 5`,
 		"+ First step\n  - Sub detail\n+ Second step",
 		"$arrow.r$",
-		"Pipeline",
+		"PIPELINE",
 	} {
 		if !strings.Contains(src, want) {
 			t.Errorf("Typst output missing %q;\ngot:\n%s", want, src)
+		}
+	}
+}
+
+func TestDifferentialAndIntegralTypstCompile(t *testing.T) {
+	doc := &documentir.Document{
+		Title:    "Calculus Reference",
+		Subtitle: "Differentials and Integrals",
+		Pages: []documentir.Page{
+			{
+				PageNumber: 1,
+				Blocks: []documentir.Block{
+					{Type: documentir.TypeHeading, Content: map[string]interface{}{"text": "Differential Equations", "level": float64(1)}},
+					{Type: documentir.TypeHeading, Content: map[string]interface{}{"text": "Integrating Factors", "level": float64(2)}},
+					{Type: documentir.TypeHeading, Content: map[string]interface{}{"text": "General Solution", "level": float64(3)}},
+					{Type: documentir.TypeCallout, Content: map[string]interface{}{
+						"kind":  "theorem",
+						"title": "First-Order Linear ODE",
+						"text":  `For $y'(t) + a y(t) = b$, multiplying by $e^{\int a dt}$ yields a closed-form solution.`,
+					}},
+					{Type: documentir.TypeEquation, Content: map[string]interface{}{"text": `\frac{d y(t)}{d t} = -a y(t)`}},
+					{Type: documentir.TypeEquation, Content: map[string]interface{}{"text": `\Rightarrow y(t) \cdot e^{\int a dt} = \int \left(b e^{\int a dt}\right) dt + \text{constant}`}},
+					{Type: documentir.TypeEquation, Content: map[string]interface{}{"text": `y(t) = e^{-a t}`, "boxed": true}},
+					{Type: documentir.TypeParagraph, Content: map[string]interface{}{"text": `This implies that $P_n = \mathbb{P}\{X = n\}$ and $M = \mathbb{E}[X]$.`}},
+					{Type: documentir.TypeEquation, Content: map[string]interface{}{"text": `[\text{using } \star] = \mathbb{P}\{X \ge n\} - \mathbb{P}\{X \ge n+1\}`}},
+					{Type: documentir.TypeEquation, Content: map[string]interface{}{"text": "= \\sum_{n=0}^{\\infty} n \\cdot \\mathbb{P}\\{X = n\\} \\\\\n + 2F_2(t) + 3F_3(t) + \\dots + n \\to \\infty"}},
+				},
+			},
+		},
+	}
+
+	renderer := NewTypstRenderer()
+	src := renderer.GenerateSource(doc, TemplateBook)
+
+	if strings.Contains(src, `\frac`) || strings.Contains(src, `\Rightarrow`) {
+		t.Fatalf("raw LaTeX leaked into Typst source:\n%s", src)
+	}
+	if !strings.Contains(src, "dif t") {
+		t.Fatalf("expected differential `dt` to be converted to `dif t`")
+	}
+
+	if typstBin := os.Getenv("TYPST_BIN"); typstBin != "" {
+		tmpDir := t.TempDir()
+		typPath := filepath.Join(tmpDir, "book.typ")
+		pdfPath := filepath.Join(tmpDir, "book.pdf")
+		if err := os.WriteFile(typPath, []byte(src), 0644); err != nil {
+			t.Fatalf("write typ failed: %v", err)
+		}
+		out, err := exec.Command(typstBin, "compile", typPath, pdfPath).CombinedOutput()
+		if err != nil {
+			t.Fatalf("primary Typst book compile failed: %v\nOutput:\n%s", err, string(out))
+		}
+		pdfBytes, err := os.ReadFile(pdfPath)
+		if err != nil || len(pdfBytes) < 1000 || !strings.HasPrefix(string(pdfBytes[:5]), "%PDF-") {
+			t.Fatalf("compiled PDF output invalid (%d bytes, err=%v)", len(pdfBytes), err)
+		}
+	}
+}
+
+func TestVectorGraphsTreesMarkovAndPlotsCompile(t *testing.T) {
+	// Verify SVG sanitization strips script tags & event handlers
+	unsafeSVG := `<svg viewBox="0 0 100 100" onclick="alert(1)"><script>evil()</script><line x1="0" y1="0" x2="100" y2="100" stroke="#111111"/></svg>`
+	cleanSVG, ok := SanitizeSVG(unsafeSVG)
+	if !ok {
+		t.Fatal("expected sanitized SVG to succeed")
+	}
+	if strings.Contains(cleanSVG, "script") || strings.Contains(cleanSVG, "onclick") {
+		t.Fatalf("unsafe SVG content survived sanitization: %s", cleanSVG)
+	}
+	if !strings.Contains(cleanSVG, `xmlns="http://www.w3.org/2000/svg"`) {
+		t.Fatalf("expected xmlns to be injected: %s", cleanSVG)
+	}
+
+	doc := &documentir.Document{
+		Title:    "Graph & Plot Showcase",
+		Subtitle: "Vector Figures Test",
+		Pages: []documentir.Page{
+			{
+				PageNumber: 1,
+				Blocks: []documentir.Block{
+					{
+						Type: documentir.TypeGraph,
+						Content: map[string]interface{}{
+							"kind":     "markov",
+							"title":    "Birth-Death State Transition Chain",
+							"directed": true,
+							"nodes": []interface{}{
+								map[string]interface{}{"id": "0", "label": "0"},
+								map[string]interface{}{"id": "1", "label": "1"},
+								map[string]interface{}{"id": "2", "label": "2"},
+							},
+							"edges": []interface{}{
+								map[string]interface{}{"from": "0", "to": "1", "label": `\lambda_0`},
+								map[string]interface{}{"from": "1", "to": "2", "label": `\lambda_1`},
+								map[string]interface{}{"from": "1", "to": "0", "label": `\mu_1`},
+								map[string]interface{}{"from": "2", "to": "1", "label": `\mu_2`},
+								map[string]interface{}{"from": "0", "to": "0", "label": `1-\lambda_0`},
+							},
+							"text": "Continuous-time chain with forward and backward transitions.",
+						},
+					},
+					{
+						Type: documentir.TypeGraph,
+						Content: map[string]interface{}{
+							"kind":     "tree",
+							"title":    "Probability Decision Tree",
+							"directed": true,
+							"nodes": []interface{}{
+								map[string]interface{}{"id": "r", "label": "S"},
+								map[string]interface{}{"id": "a", "label": "H"},
+								map[string]interface{}{"id": "b", "label": "T"},
+								map[string]interface{}{"id": "a1", "label": "HH"},
+								map[string]interface{}{"id": "a2", "label": "HT"},
+							},
+							"edges": []interface{}{
+								map[string]interface{}{"from": "r", "to": "a", "label": "p"},
+								map[string]interface{}{"from": "r", "to": "b", "label": "1-p"},
+								map[string]interface{}{"from": "a", "to": "a1", "label": "p"},
+								map[string]interface{}{"from": "a", "to": "a2", "label": "1-p"},
+							},
+							"text": "Two-step Bernoulli tree.",
+						},
+					},
+					{
+						Type: documentir.TypeDiagram,
+						Content: map[string]interface{}{
+							"title": "Exponential Decay Plot",
+							"svg":   `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 420 200" width="420" height="200"><rect width="100%" height="100%" fill="#ffffff"/><line x1="40" y1="170" x2="390" y2="170" stroke="#111111" stroke-width="1.2"/><line x1="40" y1="170" x2="40" y2="20" stroke="#111111" stroke-width="1.2"/><path d="M 40 35 Q 140 155 380 168" fill="none" stroke="#111111" stroke-width="1.6"/><text x="392" y="174" font-family="Georgia, serif" font-size="12" fill="#111111">t</text></svg>`,
+							"text":  "Decay curve of P_0(t).",
+						},
+					},
+				},
+			},
+		},
+	}
+
+	renderer := NewTypstRenderer()
+	src, assets := renderer.GenerateSourceWithAssets(doc, TemplateBook)
+	if len(assets) != 3 {
+		t.Fatalf("expected 3 SVG assets (markov, tree, plot), got %d", len(assets))
+	}
+	if !strings.Contains(src, `#image("diagram-1.svg"`) || !strings.Contains(src, `#image("diagram-2.svg"`) || !strings.Contains(src, `#image("diagram-3.svg"`) {
+		t.Fatalf("missing #image figure embeds in Typst source:\n%s", src)
+	}
+
+	// Verify real Typst compilation embeds all 3 vector SVGs cleanly
+	if typstBin := os.Getenv("TYPST_BIN"); typstBin != "" {
+		pdfBytes, err := renderer.CompileDocument(context.Background(), doc, TemplateBook)
+		if err != nil {
+			t.Fatalf("failed to compile book PDF with vector graphs & plots: %v", err)
+		}
+		if len(pdfBytes) < 2000 || !strings.HasPrefix(string(pdfBytes[:5]), "%PDF-") {
+			t.Fatalf("unexpected PDF output size: %d bytes", len(pdfBytes))
 		}
 	}
 }
