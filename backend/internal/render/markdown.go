@@ -94,16 +94,40 @@ func (r *MarkdownRenderer) CompileDocument(ctx context.Context, doc *documentir.
 					}
 					md.WriteString("\n")
 				}
-			case documentir.TypeDiagram:
+			case documentir.TypeDiagram, documentir.TypeGraph:
 				dTitle, steps, desc := extractDiagramData(block)
-				md.WriteString(fmt.Sprintf("> **Diagram: %s**\n", dTitle))
-				if len(steps) > 0 {
-					md.WriteString(fmt.Sprintf("> %s\n", strings.Join(steps, " -> ")))
+				nodes := extractGraphNodes(block.Content)
+				edges := extractGraphEdges(block.Content, true)
+				if len(nodes) > 0 && len(edges) > 0 {
+					md.WriteString(fmt.Sprintf("**%s**\n\n```mermaid\ngraph LR\n", dTitle))
+					for _, nd := range nodes {
+						md.WriteString(fmt.Sprintf("  %s((%s))\n", sanitizeMermaidID(nd.ID), nd.Label))
+					}
+					for _, e := range edges {
+						arrow := "-->"
+						if !e.Directed {
+							arrow = "---"
+						}
+						if e.Label != "" {
+							md.WriteString(fmt.Sprintf("  %s %s|%s| %s\n", sanitizeMermaidID(e.From), arrow, e.Label, sanitizeMermaidID(e.To)))
+						} else {
+							md.WriteString(fmt.Sprintf("  %s %s %s\n", sanitizeMermaidID(e.From), arrow, sanitizeMermaidID(e.To)))
+						}
+					}
+					md.WriteString("```\n\n")
+					if desc != "" {
+						md.WriteString(fmt.Sprintf("*%s*\n\n", desc))
+					}
+				} else {
+					md.WriteString(fmt.Sprintf("> **Diagram: %s**\n", dTitle))
+					if len(steps) > 0 {
+						md.WriteString(fmt.Sprintf("> %s\n", strings.Join(steps, " -> ")))
+					}
+					if desc != "" {
+						md.WriteString(fmt.Sprintf(">\n> %s\n", desc))
+					}
+					md.WriteString("\n")
 				}
-				if desc != "" {
-					md.WriteString(fmt.Sprintf(">\n> %s\n", desc))
-				}
-				md.WriteString("\n")
 			case documentir.TypeTable:
 				headers, rows := extractTableData(block)
 				if len(headers) > 0 {
@@ -149,6 +173,25 @@ func escapeMarkdownCells(cells []string) []string {
 		c = strings.ReplaceAll(c, "|", `\|`)
 		c = strings.ReplaceAll(c, "\n", " ")
 		out[i] = strings.TrimSpace(c)
+	}
+	return out
+}
+
+func sanitizeMermaidID(id string) string {
+	var b strings.Builder
+	for _, r := range id {
+		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '_' {
+			b.WriteRune(r)
+		} else {
+			b.WriteByte('_')
+		}
+	}
+	out := b.String()
+	if out == "" {
+		return "n"
+	}
+	if out[0] >= '0' && out[0] <= '9' {
+		return "n_" + out
 	}
 	return out
 }
