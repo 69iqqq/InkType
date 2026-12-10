@@ -5,20 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
-	"net/http"
-	"path/filepath"
-	"regexp"
-	"strconv"
-	"strings"
-	"time"
-
 	"github.com/google/uuid"
-	"github.com/gorilla/websocket"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/labstack/echo/v4"
-
 	"inktype-backend/internal/documentir"
 	"inktype-backend/internal/errs"
 	"inktype-backend/internal/middleware"
@@ -26,6 +16,13 @@ import (
 	"inktype-backend/internal/repository"
 	"inktype-backend/internal/server"
 	"inktype-backend/internal/service"
+	"io"
+	"net/http"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
 )
 
 type DocumentHandler struct {
@@ -65,10 +62,11 @@ type PageResponse struct {
 
 type DocumentResponse struct {
 	repository.Document
-	Pages       []PageResponse `json:"pages"`
-	PDFUrl      string         `json:"pdf_url,omitempty"`
-	MDUrl       string         `json:"markdown_url,omitempty"`
-	OriginalURL string         `json:"original_url,omitempty"`
+	Pages       []PageResponse           `json:"pages"`
+	Logs        []repository.DocumentLog `json:"logs"`
+	PDFUrl      string                   `json:"pdf_url,omitempty"`
+	MDUrl       string                   `json:"markdown_url,omitempty"`
+	OriginalURL string                   `json:"original_url,omitempty"`
 }
 
 var unsafeFilenameChars = regexp.MustCompile(`[^a-zA-Z0-9._\- ()]`)
@@ -268,9 +266,18 @@ func (h *DocumentHandler) Get(c echo.Context) error {
 		pageResponses = append(pageResponses, pr)
 	}
 
+	logs, _ := h.services.DocumentRepo.GetDocumentLogs(c.Request().Context(), repository.GetDocumentLogsParams{
+		DocumentID: pgDocID,
+		AfterID:    0,
+	})
+	if logs == nil {
+		logs = make([]repository.DocumentLog, 0)
+	}
+
 	resp := DocumentResponse{
 		Document:    doc,
 		Pages:       pageResponses,
+		Logs:        logs,
 		OriginalURL: fmt.Sprintf("/api/v1/documents/%s/download?format=original&inline=true", docID.String()),
 	}
 
@@ -350,7 +357,11 @@ func (h *DocumentHandler) Download(c echo.Context) error {
 
 	c.Response().Header().Set("Content-Type", contentType)
 	c.Response().Header().Set("Content-Disposition", fmt.Sprintf(`%s; filename="%s"`, disposition, safeDownloadName))
-	c.Response().Header().Set("Cache-Control", "private, max-age=300")
+	if format == "original" {
+		c.Response().Header().Set("Cache-Control", "private, max-age=300")
+	} else {
+		c.Response().Header().Set("Cache-Control", "no-store, no-cache, must-revalidate")
+	}
 	c.Response().WriteHeader(http.StatusOK)
 	_, err = io.Copy(c.Response().Writer, reader)
 	return err
@@ -401,157 +412,6 @@ func (h *DocumentHandler) PageImage(c echo.Context) error {
 	c.Response().WriteHeader(http.StatusOK)
 	_, err = io.Copy(c.Response().Writer, reader)
 	return err
-}
-
-func (h *DocumentHandler) UpdatePageBlocks(c echo.Context) error {
-	userID, ok := c.Get(middleware.UserIDKey).(string)
-	if !ok || userID == "" {
-		return errs.NewUnauthorizedError("Unauthorized", false)
-	}
-
-	docID, err := uuid.Parse(c.Param("id"))
-	if err != nil {
-		return errs.NewBadRequestError("invalid document id", false, nil, nil, nil)
-	}
-
-	pageNum, err := strconv.Atoi(c.Param("page"))
-	if err != nil || pageNum < 1 {
-		return errs.NewBadRequestError("invalid page number", false, nil, nil, nil)
-	}
-
-	var req UpdatePageBlocksRequest
-	if err := c.Bind(&req); err != nil {
-		return errs.NewBadRequestError("invalid request body", false, nil, nil, nil)
-	}
-
-	pgDocID := pgtype.UUID{Bytes: docID, Valid: true}
-	if _, err := h.services.DocumentRepo.GetDocument(c.Request().Context(), repository.GetDocumentParams{
-		ID:          pgDocID,
-		ClerkUserID: userID,
-	}); err != nil {
-		return errs.NewNotFoundError("document not found", false, nil)
-	}
-
-	if _, err := h.services.DocumentRepo.GetDocumentPageByNumber(c.Request().Context(), repository.GetDocumentPageByNumberParams{
-		DocumentID: pgDocID,
-		PageNumber: int32(pageNum),
-	}); err != nil {
-		return errs.NewNotFoundError("page not found", false, nil)
-	}
-
-	pageIR := documentir.Page{
-		PageNumber: pageNum,
-		Blocks:     req.Blocks,
-	}
-	jsonBytes, err := json.Marshal(pageIR)
-	if err != nil {
-		return errs.NewBadRequestError("invalid blocks payload", false, nil, nil, nil)
-	}
-
-	if err := h.services.DocumentRepo.UpdateDocumentPageExtractedJSON(c.Request().Context(), repository.UpdateDocumentPageExtractedJSONParams{
-		DocumentID:    pgDocID,
-		ExtractedJson: string(jsonBytes),
-		PageNumber:    int32(pageNum),
-	}); err != nil {
-		h.server.Logger.Error().Err(err).Msg("failed to update page blocks")
-		return errs.NewInternalServerError()
-	}
-
-	if req.Recompile {
-		if err := h.services.DocumentRepo.ResetDocumentForRetry(c.Request().Context(), repository.ResetDocumentForRetryParams{
-			ID:          pgDocID,
-			ClerkUserID: userID,
-		}); err != nil {
-			h.server.Logger.Error().Err(err).Msg("failed to mark document processing for recompile")
-			return errs.NewInternalServerError()
-		}
-		if err := h.services.DocumentRepo.EnqueueUniqueDocumentJob(c.Request().Context(), repository.EnqueueUniqueDocumentJobParams{
-			DocumentID: pgDocID,
-			Type:       "DOCUMENT_RECONCILE",
-		}); err != nil {
-			h.server.Logger.Error().Err(err).Msg("failed to enqueue recompile job")
-			return errs.NewInternalServerError()
-		}
-	}
-
-	return c.JSON(http.StatusOK, map[string]interface{}{
-		"page_number": pageNum,
-		"blocks":      req.Blocks,
-		"recompiling": req.Recompile,
-	})
-}
-
-func (h *DocumentHandler) Recompile(c echo.Context) error {
-	userID, ok := c.Get(middleware.UserIDKey).(string)
-	if !ok || userID == "" {
-		return errs.NewUnauthorizedError("Unauthorized", false)
-	}
-
-	docID, err := uuid.Parse(c.Param("id"))
-	if err != nil {
-		return errs.NewBadRequestError("invalid document id", false, nil, nil, nil)
-	}
-
-	var req RecompileDocumentRequest
-	if err := c.Bind(&req); err != nil {
-		return errs.NewBadRequestError("invalid request body", false, nil, nil, nil)
-	}
-
-	if req.Template != "" && !render.ValidTemplate(req.Template) {
-		return errs.NewBadRequestError("template must be one of: book, minimal, academic, modern", false, nil, nil, nil)
-	}
-
-	pgDocID := pgtype.UUID{Bytes: docID, Valid: true}
-	doc, err := h.services.DocumentRepo.GetDocument(c.Request().Context(), repository.GetDocumentParams{
-		ID:          pgDocID,
-		ClerkUserID: userID,
-	})
-	if err != nil {
-		return errs.NewNotFoundError("document not found", false, nil)
-	}
-
-	if doc.Status == "processing" {
-		return errs.NewBadRequestError("document is already processing", false, nil, nil, nil)
-	}
-
-	template := doc.Template
-	if req.Template != "" {
-		template = render.NormalizeTemplate(req.Template)
-		if err := h.services.DocumentRepo.UpdateDocumentTemplate(c.Request().Context(), repository.UpdateDocumentTemplateParams{
-			ID:          pgDocID,
-			Template:    template,
-			ClerkUserID: userID,
-		}); err != nil {
-			h.server.Logger.Error().Err(err).Msg("failed to update template")
-			return errs.NewInternalServerError()
-		}
-	}
-
-	pages, err := h.services.DocumentRepo.GetDocumentPages(c.Request().Context(), pgDocID)
-	if err != nil || len(pages) == 0 {
-		return errs.NewBadRequestError("document has no analyzed pages to recompile", false, nil, nil, nil)
-	}
-
-	if err := h.services.DocumentRepo.ResetDocumentForRetry(c.Request().Context(), repository.ResetDocumentForRetryParams{
-		ID:          pgDocID,
-		ClerkUserID: userID,
-	}); err != nil {
-		h.server.Logger.Error().Err(err).Msg("failed to reset document status for recompile")
-		return errs.NewInternalServerError()
-	}
-
-	if err := h.services.DocumentRepo.EnqueueUniqueDocumentJob(c.Request().Context(), repository.EnqueueUniqueDocumentJobParams{
-		DocumentID: pgDocID,
-		Type:       "DOCUMENT_RECONCILE",
-	}); err != nil {
-		h.server.Logger.Error().Err(err).Msg("failed to enqueue reconcile job")
-		return errs.NewInternalServerError()
-	}
-
-	return c.JSON(http.StatusAccepted, map[string]interface{}{
-		"status":   "processing",
-		"template": template,
-	})
 }
 
 func (h *DocumentHandler) Delete(c echo.Context) error {
@@ -625,274 +485,4 @@ func (h *DocumentHandler) Me(c echo.Context) error {
 	return c.JSON(http.StatusOK, map[string]string{
 		"user_id": userID,
 	})
-}
-
-func (h *DocumentHandler) Convert(c echo.Context) error {
-	userID, ok := c.Get(middleware.UserIDKey).(string)
-	if !ok || userID == "" {
-		return errs.NewUnauthorizedError("Unauthorized", false)
-	}
-
-	docID, err := uuid.Parse(c.Param("id"))
-	if err != nil {
-		return errs.NewBadRequestError("invalid document id", false, nil, nil, nil)
-	}
-
-	pgDocID := pgtype.UUID{Bytes: docID, Valid: true}
-
-	doc, err := h.services.DocumentRepo.GetDocument(c.Request().Context(), repository.GetDocumentParams{
-		ID:          pgDocID,
-		ClerkUserID: userID,
-	})
-	if err != nil {
-		return errs.NewNotFoundError("document not found", false, nil)
-	}
-
-	// Idempotency guard: reject duplicate conversion while active
-	if doc.Status == "processing" {
-		return errs.NewConflictError("document is already being processed", false, nil)
-	}
-
-	force := c.QueryParam("force") == "true"
-	if doc.Status == "completed" && !force {
-		return c.JSON(http.StatusOK, map[string]interface{}{
-			"status":      "completed",
-			"document_id": docID.String(),
-		})
-	}
-
-	// Verify the uploaded PDF actually exists in storage before queuing worker work
-	if h.services.Storage != nil {
-		exists, existErr := h.services.Storage.Exists(c.Request().Context(), doc.InputObjectKey)
-		if existErr != nil {
-			h.server.Logger.Error().Err(existErr).Msg("failed to verify uploaded file existence")
-			return errs.NewInternalServerError()
-		}
-		if !exists {
-			return errs.NewBadRequestError("uploaded PDF file not found in storage; please upload the file first", false, nil, nil, nil)
-		}
-	}
-
-	// If retrying a failed or forced document, clear old pages so we start fresh
-	if doc.Status == "failed" || force {
-		if err := h.services.DocumentRepo.DeleteDocumentPages(c.Request().Context(), pgDocID); err != nil {
-			h.server.Logger.Error().Err(err).Msg("failed to clear previous pages for retry")
-			return errs.NewInternalServerError()
-		}
-	}
-
-	if err := h.services.DocumentRepo.ResetDocumentForRetry(c.Request().Context(), repository.ResetDocumentForRetryParams{
-		ID:          pgDocID,
-		ClerkUserID: userID,
-	}); err != nil {
-		h.server.Logger.Error().Err(err).Msg("failed to update document status before enqueue")
-		return errs.NewInternalServerError()
-	}
-
-	if err := h.services.DocumentRepo.EnqueueUniqueDocumentJob(c.Request().Context(), repository.EnqueueUniqueDocumentJobParams{
-		DocumentID: pgDocID,
-		Type:       "DOCUMENT_PROCESS",
-	}); err != nil {
-		h.server.Logger.Error().Err(err).Msg("failed to enqueue DOCUMENT_PROCESS job")
-		return errs.NewInternalServerError()
-	}
-
-	return c.JSON(http.StatusAccepted, map[string]interface{}{
-		"document_id": docID.String(),
-		"type":        "DOCUMENT_PROCESS",
-		"status":      "pending",
-	})
-}
-
-func (h *DocumentHandler) checkWSOrigin(r *http.Request) bool {
-	origin := r.Header.Get("Origin")
-	if origin == "" {
-		return true
-	}
-	if h.server == nil || h.server.Config == nil {
-		return false
-	}
-	for _, allowed := range h.server.Config.Server.CORSAllowedOrigins {
-		if allowed == "*" || strings.EqualFold(strings.TrimRight(allowed, "/"), strings.TrimRight(origin, "/")) {
-			return true
-		}
-	}
-	return false
-}
-
-func (h *DocumentHandler) WS(c echo.Context) error {
-	userID, ok := c.Get(middleware.UserIDKey).(string)
-	if !ok || userID == "" {
-		return errs.NewUnauthorizedError("Unauthorized", false)
-	}
-
-	docID, err := uuid.Parse(c.Param("id"))
-	if err != nil {
-		return errs.NewBadRequestError("invalid document id", false, nil, nil, nil)
-	}
-
-	pgDocID := pgtype.UUID{Bytes: docID, Valid: true}
-
-	// Verify ownership BEFORE upgrading the connection
-	if _, err := h.services.DocumentRepo.GetDocument(c.Request().Context(), repository.GetDocumentParams{
-		ID:          pgDocID,
-		ClerkUserID: userID,
-	}); err != nil {
-		return errs.NewNotFoundError("document not found", false, nil)
-	}
-
-	upgrader := websocket.Upgrader{
-		ReadBufferSize:  1024,
-		WriteBufferSize: 1024,
-		CheckOrigin:     h.checkWSOrigin,
-	}
-
-	ws, err := upgrader.Upgrade(c.Response(), c.Request(), nil)
-	if err != nil {
-		return err
-	}
-	defer ws.Close()
-
-	// Track client disconnects via a read pump goroutine
-	clientDone := make(chan struct{})
-	ws.SetReadLimit(512)
-	_ = ws.SetReadDeadline(time.Now().Add(60 * time.Second))
-	ws.SetPongHandler(func(string) error {
-		_ = ws.SetReadDeadline(time.Now().Add(60 * time.Second))
-		return nil
-	})
-	go func() {
-		defer close(clientDone)
-		for {
-			if _, _, readErr := ws.ReadMessage(); readErr != nil {
-				return
-			}
-		}
-	}()
-
-	ctx := c.Request().Context()
-	sendSnapshot := func() (done bool, writeErr error) {
-		doc, err := h.services.DocumentRepo.GetDocument(ctx, repository.GetDocumentParams{
-			ID:          pgDocID,
-			ClerkUserID: userID,
-		})
-		if err != nil {
-			_ = ws.SetWriteDeadline(time.Now().Add(5 * time.Second))
-			_ = ws.WriteJSON(map[string]interface{}{"error": "document not found"})
-			return true, nil
-		}
-
-		pages, pageErr := h.services.DocumentRepo.GetDocumentPages(ctx, pgDocID)
-		completed := 0
-		failedPages := 0
-		if pageErr == nil {
-			for _, p := range pages {
-				if p.Status == "completed" {
-					completed++
-				} else if p.Status == "failed" {
-					failedPages++
-				}
-			}
-		}
-
-		pagesTotal := 0
-		if doc.PageCount.Valid {
-			pagesTotal = int(doc.PageCount.Int32)
-		} else {
-			pagesTotal = len(pages)
-		}
-
-		msg := map[string]interface{}{
-			"status":          doc.Status,
-			"pages_total":     pagesTotal,
-			"pages_completed": completed,
-			"pages_failed":    failedPages,
-			"template":        doc.Template,
-		}
-		if doc.Error.Valid && doc.Error.String != "" {
-			msg["error"] = doc.Error.String
-		}
-
-		_ = ws.SetWriteDeadline(time.Now().Add(5 * time.Second))
-		if err := ws.WriteJSON(msg); err != nil {
-			return true, err
-		}
-
-		if doc.Status == "completed" || doc.Status == "failed" {
-			return true, nil
-		}
-		return false, nil
-	}
-
-	// Send immediate snapshot on connect
-	if done, _ := sendSnapshot(); done {
-		return nil
-	}
-
-	pollTicker := time.NewTicker(1 * time.Second)
-	defer pollTicker.Stop()
-
-	pingTicker := time.NewTicker(25 * time.Second)
-	defer pingTicker.Stop()
-
-	for {
-		select {
-		case <-ctx.Done():
-			return nil
-		case <-clientDone:
-			return nil
-		case <-pingTicker.C:
-			_ = ws.SetWriteDeadline(time.Now().Add(5 * time.Second))
-			if err := ws.WriteMessage(websocket.PingMessage, nil); err != nil {
-				return nil
-			}
-		case <-pollTicker.C:
-			if done, _ := sendSnapshot(); done {
-				return nil
-			}
-		}
-	}
-}
-
-func (h *DocumentHandler) LocalUpload(c echo.Context) error {
-	if h.services.Storage == nil || !h.services.Storage.IsLocal() {
-		return errs.NewForbiddenError("local upload endpoint is disabled", false)
-	}
-
-	objectKey := c.QueryParam("key")
-	expiresStr := c.QueryParam("expires")
-	sig := c.QueryParam("sig")
-
-	expiresUnix, err := strconv.ParseInt(expiresStr, 10, 64)
-	if err != nil || objectKey == "" || sig == "" {
-		return errs.NewForbiddenError("missing or invalid upload signature parameters", false)
-	}
-
-	if err := h.services.Storage.VerifyLocalUploadSignature(objectKey, expiresUnix, sig); err != nil {
-		return errs.NewForbiddenError(err.Error(), false)
-	}
-
-	maxBytes := h.maxUploadBytes()
-	c.Request().Body = http.MaxBytesReader(c.Response(), c.Request().Body, maxBytes)
-
-	bodyBytes, err := io.ReadAll(c.Request().Body)
-	if err != nil {
-		var maxErr *http.MaxBytesError
-		if errors.As(err, &maxErr) {
-			return errs.NewHTTPError(http.StatusRequestEntityTooLarge, "FILE_TOO_LARGE",
-				fmt.Sprintf("uploaded file exceeds maximum size of %d MB", maxBytes/(1024*1024)))
-		}
-		return errs.NewBadRequestError("failed to read upload payload", false, nil, nil, nil)
-	}
-
-	if len(bodyBytes) == 0 {
-		return errs.NewBadRequestError("uploaded file is empty", false, nil, nil, nil)
-	}
-
-	if err := h.services.Storage.Upload(c.Request().Context(), objectKey, bodyBytes); err != nil {
-		h.server.Logger.Error().Err(err).Msg("failed to upload local file")
-		return errs.NewInternalServerError()
-	}
-
-	return c.NoContent(http.StatusOK)
 }
