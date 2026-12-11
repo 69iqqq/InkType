@@ -2,15 +2,31 @@ import type { DocumentTemplate } from "./preferences";
 
 export type DocumentStatus = "uploaded" | "processing" | "completed" | "failed";
 
+export interface GraphNodeData {
+  id: string;
+  label?: string;
+}
+
+export interface GraphEdgeData {
+  from: string;
+  to: string;
+  label?: string;
+  directed?: boolean;
+}
+
 export interface DocumentBlockContent {
   text?: string;
   typst?: string;
+  svg?: string;
   level?: number;
   language?: string;
   kind?: string;
   title?: string;
   boxed?: boolean;
   ordered?: boolean;
+  directed?: boolean;
+  nodes?: (GraphNodeData | string)[];
+  edges?: GraphEdgeData[];
   steps?: string[];
   items?: string[];
   headers?: string[];
@@ -48,8 +64,17 @@ export interface DocumentRecord {
   updated_at?: string;
 }
 
+export interface DocumentLogEntry {
+  id: number | string;
+  level: "info" | "warn" | "error" | string;
+  stage: string;
+  message: string;
+  created_at: string;
+}
+
 export interface DocumentDetail extends DocumentRecord {
   pages: DocumentPage[];
+  logs?: DocumentLogEntry[];
   pdf_url?: string;
   markdown_url?: string;
   original_url?: string;
@@ -61,6 +86,7 @@ export interface WSProgressMessage {
   pages_completed?: number;
   pages_failed?: number;
   template?: DocumentTemplate | string;
+  logs?: DocumentLogEntry[];
   error?: string;
 }
 
