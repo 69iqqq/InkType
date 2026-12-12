@@ -2,46 +2,55 @@
 
 import Link from "next/link";
 import Image from "next/image";
+import { AmbientCanvas } from "@/components/AmbientCanvas";
+import { IconArrowRight, IconChevronLeft } from "@/components/Icons";
 
 export default function CheckoutPage() {
   return (
-    <main className="min-h-full w-full flex flex-col bg-background text-foreground">
-      <nav className="flex items-center justify-between px-6 py-6 md:px-12 border-b border-border">
-        <Link href="/">
-          <Image
-            src="/InkTypeLogo-v2.png"
-            alt="InkType"
-            width={120}
-            height={40}
-            className="h-8 w-auto object-contain"
-            priority
-          />
-        </Link>
-        <Link
-          href="/pricing"
-          className="text-xs font-bold uppercase tracking-widest text-secondary hover:text-foreground transition-colors"
-        >
-          &lt;- Pricing
-        </Link>
-      </nav>
+    <main className="relative min-h-screen w-full flex flex-col overflow-x-clip">
+      <AmbientCanvas />
 
-      <div className="flex-1 flex items-center justify-center p-6">
-        <div className="w-full max-w-md border-2 border-foreground p-8 md:p-10 text-center">
-          <div className="inline-block px-3 py-1 mb-6 text-[10px] font-bold uppercase tracking-widest border border-border bg-sidebar text-secondary">
+      <header className="relative z-10 pt-4 px-4 sm:px-6">
+        <nav className="max-w-5xl mx-auto rounded-full glass-panel px-5 py-2.5 flex items-center justify-between">
+          <Link href="/" className="hover:opacity-80 transition-opacity">
+            <Image
+              src="/InkTypeLogo-v2.png"
+              alt="InkType"
+              width={118}
+              height={36}
+              className="h-6 w-auto object-contain mix-blend-multiply"
+              priority
+            />
+          </Link>
+          <Link
+            href="/pricing"
+            className="btn-glass inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-[12px] font-medium"
+          >
+            <IconChevronLeft className="w-3.5 h-3.5" />
+            <span>Pricing</span>
+          </Link>
+        </nav>
+      </header>
+
+      <div className="relative z-10 flex-1 flex items-center justify-center p-5">
+        <div className="w-full max-w-md glass-panel rounded-[32px] p-8 sm:p-10 text-center">
+          <span className="glass-pill inline-block px-3.5 py-1 mb-5 rounded-full font-mono text-[11px] uppercase tracking-wider text-slate-600">
             Open Beta
-          </div>
-          <h1 className="text-2xl font-bold mb-4 uppercase tracking-tight">
+          </span>
+          <h1 className="text-2xl sm:text-3xl font-semibold tracking-[-0.025em] text-slate-950 mb-3">
             All Features Unlocked
           </h1>
-          <p className="text-secondary text-xs leading-relaxed mb-8">
+          <p className="text-slate-600 text-[14px] leading-relaxed mb-8">
             Paid billing is not enabled yet. During open beta, all templates (Book, Academic,
-            Minimal, Modern), inline editing, and PDF/Markdown exports are free to use.
+            Minimal, Modern), inline editing, vector SVG diagrams, and PDF/Markdown exports are
+            completely free.
           </p>
           <Link
             href="/app"
-            className="inline-block w-full px-6 py-3.5 bg-foreground text-background text-xs font-bold uppercase tracking-widest hover:opacity-90 transition-opacity"
+            className="btn-obsidian w-full py-3.5 px-6 rounded-2xl text-[14px] font-semibold inline-flex items-center justify-center gap-2"
           >
-            Open Workspace -&gt;
+            <span>Open Workspace</span>
+            <IconArrowRight className="w-4 h-4" />
           </Link>
         </div>
       </div>

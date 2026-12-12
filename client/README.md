@@ -1,6 +1,6 @@
 # InkType Client
 
-Next.js 16 (App Router) frontend for InkType with Clerk authentication, live WebSocket job progress, and a split-screen handwritten scan / typeset PDF workspace.
+Next.js 16 (App Router) frontend for InkType with Clerk auth, live WebSocket job progress, and a split Typst/LaTeX editor & PDF viewer.
 
 ## Setup
 
@@ -12,6 +12,6 @@ npm run dev
 
 ## Scripts
 
-- `npm run dev` — start dev server (`http://localhost:3000`)
-- `npm run build` — production build
-- `npm run lint` — ESLint
+- `npm run dev`: start dev server (`http://localhost:3000`)
+- `npm run build`: production build
+- `npm run lint`: ESLint

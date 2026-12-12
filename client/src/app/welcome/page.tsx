@@ -10,6 +10,8 @@ import {
   UserIntent,
   savePreferences,
 } from "@/lib/preferences";
+import { AmbientCanvas } from "@/components/AmbientCanvas";
+import { IconArrowRight, IconChevronLeft } from "@/components/Icons";
 
 const INTENT_TO_TEMPLATE: Record<UserIntent, DocumentTemplate> = {
   Academic: "book",
@@ -46,63 +48,72 @@ export default function WelcomePage() {
   };
 
   return (
-    <main className="min-h-full w-full flex flex-col bg-background text-foreground">
-      <nav className="p-6 md:p-12 flex items-center justify-between">
-        <Link href="/">
-          <Image
-            src="/InkTypeLogo-v2.png"
-            alt="InkType"
-            width={120}
-            height={40}
-            className="h-8 w-auto object-contain"
-            priority
-          />
-        </Link>
-        <Link
-          href="/app"
-          className="text-xs font-bold uppercase tracking-widest text-secondary hover:text-foreground transition-colors"
-        >
-          Skip -&gt;
-        </Link>
-      </nav>
+    <main className="relative min-h-screen w-full flex flex-col overflow-x-clip">
+      <AmbientCanvas />
 
-      <div className="flex-1 flex items-center justify-center p-6">
-        <div className="w-full max-w-2xl">
-          <div className="flex items-center justify-between text-xs font-bold text-secondary tracking-widest mb-12">
-            <span>STEP 0{step} / 02</span>
+      <header className="relative z-10 pt-4 px-4 sm:px-6">
+        <nav className="max-w-5xl mx-auto rounded-full glass-panel px-5 py-2.5 flex items-center justify-between">
+          <Link href="/" className="hover:opacity-80 transition-opacity">
+            <Image
+              src="/InkTypeLogo-v2.png"
+              alt="InkType"
+              width={118}
+              height={36}
+              className="h-6 w-auto object-contain mix-blend-multiply"
+              priority
+            />
+          </Link>
+          <Link
+            href="/app"
+            className="btn-glass inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-[12px] font-medium"
+          >
+            <span>Skip</span>
+            <IconArrowRight className="w-3.5 h-3.5" />
+          </Link>
+        </nav>
+      </header>
+
+      <div className="relative z-10 flex-1 flex items-center justify-center p-4 sm:p-8">
+        <div className="w-full max-w-2xl glass-panel rounded-[32px] p-7 sm:p-11">
+          <div className="flex items-center justify-between text-[12px] font-mono text-slate-500 mb-8">
+            <span className="glass-pill px-3 py-1 rounded-full">STEP 0{step} / 02</span>
             {step === 2 && (
               <button
                 type="button"
                 onClick={() => setStep(1)}
-                className="hover:text-foreground transition-colors uppercase"
+                className="btn-glass inline-flex items-center gap-1 px-3 py-1 rounded-full text-[12px] font-sans font-medium"
               >
-                &lt;- Back
+                <IconChevronLeft className="w-3.5 h-3.5" />
+                <span>Back</span>
               </button>
             )}
           </div>
 
           {step === 1 && (
-            <div className="animate-in fade-in duration-300">
-              <h1 className="text-4xl md:text-5xl font-bold mb-12 tracking-tighter">
+            <div>
+              <h1 className="text-3xl sm:text-4xl font-semibold tracking-[-0.03em] text-slate-950 mb-3">
                 How do you plan to use InkType?
               </h1>
+              <p className="text-slate-600 text-[15px] mb-8">
+                We&apos;ll pre-select your default Typst template to fit your notes.
+              </p>
 
-              <div className="grid md:grid-cols-3 gap-6 mb-12">
+              <div className="grid sm:grid-cols-3 gap-4">
                 {(["Academic", "Professional", "Personal"] as UserIntent[]).map((intent) => (
                   <button
                     key={intent}
                     type="button"
                     onClick={() => handleSelectIntent(intent)}
-                    className="border-2 border-border hover:border-foreground p-8 text-left transition-colors flex flex-col justify-between h-40 group"
+                    className="glass-card rounded-2xl p-6 text-left flex flex-col justify-between h-40 group cursor-pointer"
                   >
                     <div>
-                      <span className="font-bold text-xl block">{intent}</span>
-                      <span className="text-xs text-secondary capitalize mt-1 block">
+                      <span className="font-semibold text-lg text-slate-950 block">{intent}</span>
+                      <span className="text-[12px] font-mono text-slate-500 capitalize mt-1 block">
                         {INTENT_TO_TEMPLATE[intent]} template
                       </span>
                     </div>
-                    <span className="text-secondary group-hover:translate-x-1 transition-transform">
-                      -&gt;
+                    <span className="text-slate-500 group-hover:text-slate-950 group-hover:translate-x-1 transition-all inline-flex">
+                      <IconArrowRight className="w-4 h-4" />
                     </span>
                   </button>
                 ))}
@@ -111,30 +122,35 @@ export default function WelcomePage() {
           )}
 
           {step === 2 && (
-            <div className="animate-in fade-in duration-300">
-              <h1 className="text-4xl md:text-5xl font-bold mb-12 tracking-tighter">
-                Select your default export style.
+            <div>
+              <h1 className="text-3xl sm:text-4xl font-semibold tracking-[-0.03em] text-slate-950 mb-3">
+                Select your default style.
               </h1>
+              <p className="text-slate-600 text-[15px] mb-8">
+                You can switch templates on any uploaded document in a single click.
+              </p>
 
-              <div className="grid md:grid-cols-2 gap-6 mb-12">
+              <div className="grid sm:grid-cols-2 gap-4">
                 <button
                   type="button"
                   onClick={() => handleSelectFont("serif")}
-                  className="border-2 border-border hover:border-foreground p-8 text-left transition-colors group"
+                  className="glass-card rounded-2xl p-7 text-left group cursor-pointer"
                 >
-                  <div className="font-serif text-3xl mb-4 group-hover:underline">Serif</div>
-                  <div className="text-sm text-secondary font-sans">
-                    Best for academic papers, proofs, and structured essays.
+                  <div className="font-serif text-3xl text-slate-950 mb-3">Serif</div>
+                  <div className="text-[14px] text-slate-600 leading-relaxed">
+                    Best for fine-press books, mathematical proofs, and structured academic essays.
                   </div>
                 </button>
                 <button
                   type="button"
                   onClick={() => handleSelectFont("sans")}
-                  className="border-2 border-border hover:border-foreground p-8 text-left transition-colors group"
+                  className="glass-card rounded-2xl p-7 text-left group cursor-pointer"
                 >
-                  <div className="font-sans text-3xl mb-4 group-hover:underline">Sans-Serif</div>
-                  <div className="text-sm text-secondary font-sans">
-                    Best for technical notes, documentation, and modern reports.
+                  <div className="font-sans text-3xl font-semibold tracking-[-0.02em] text-slate-950 mb-3">
+                    Sans-Serif
+                  </div>
+                  <div className="text-[14px] text-slate-600 leading-relaxed">
+                    Best for technical briefs, engineering documentation, and modern reports.
                   </div>
                 </button>
               </div>

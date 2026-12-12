@@ -1,19 +1,12 @@
 import type { Metadata } from "next";
-import { IBM_Plex_Mono } from "next/font/google";
+import { ClerkProvider } from "@clerk/nextjs";
 import "./globals.css";
 
-const ibmPlexMono = IBM_Plex_Mono({
-  variable: "--font-ibm-plex-mono",
-  subsets: ["latin"],
-  weight: ["400", "500", "600", "700"],
-});
-
 export const metadata: Metadata = {
-  title: "InkType",
-  description: "Turn handwriting into clean, beautifully typeset PDFs.",
+  title: "InkType — Handwritten Notes to Fine-Press Typst PDFs",
+  description:
+    "Transform messy handwritten PDFs, equations, and sketches into publication-grade Typst documents and clean Markdown.",
 };
-
-import { ClerkProvider } from "@clerk/nextjs";
 
 export default function RootLayout({
   children,
@@ -23,9 +16,7 @@ export default function RootLayout({
   return (
     <ClerkProvider>
       <html lang="en" className="h-full">
-        <body
-          className={`${ibmPlexMono.variable} ${ibmPlexMono.className} antialiased h-full text-foreground bg-background`}
-        >
+        <body className="font-sans antialiased h-full text-[#0F172A] bg-[#F4F5F8] selection:bg-slate-900 selection:text-white">
           {children}
         </body>
       </html>
